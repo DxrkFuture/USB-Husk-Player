@@ -1,0 +1,206 @@
+name: Release APK
+
+on:
+  push:
+    branches: [ "master" ]
+    tags:
+      - "release-v*"
+      - "beta-v*"
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Необязательный тег релиза (пусто = взять последнюю версию из CHANGELOG.md)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-pipeline
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Check whether push should trigger release
+        id: trigger_gate
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            echo "should_check=true" >> "$GITHUB_OUTPUT"
+          elif git rev-parse HEAD^ >/dev/null 2>&1 && git diff --name-only HEAD^ HEAD | grep -qx "CHANGELOG.md"; then
+            echo "should_check=true" >> "$GITHUB_OUTPUT"
+          elif ! git rev-parse HEAD^ >/dev/null 2>&1 && [ -f CHANGELOG.md ]; then
+            echo "should_check=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_check=false" >> "$GITHUB_OUTPUT"
+            echo "CHANGELOG.md was not modified in this master commit — skipping release."
+          fi
+
+      - name: Extract latest release from CHANGELOG.md
+        id: changelog
+        if: steps.trigger_gate.outputs.should_check == 'true'
+        run: |
+          REF_TAG=""
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.tag }}" ]; then
+            REF_TAG="${{ inputs.tag }}"
+          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            REF_TAG="${{ github.ref_name }}"
+          fi
+          python3 .github/scripts/extract_changelog.py \
+            --changelog CHANGELOG.md \
+            --ref-tag "$REF_TAG" \
+            --out-notes /tmp/release_notes.md \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Check if release already exists
+        id: check_release
+        if: steps.trigger_gate.outputs.should_check == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.changelog.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Release $TAG already exists on GitHub — skipping build & publish."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "Release $TAG does not exist yet — proceeding to build & publish."
+          fi
+
+      - name: Verify signing secrets are configured
+        if: steps.trigger_gate.outputs.should_check == 'true' && steps.check_release.outputs.exists == 'false'
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
+            echo "::error::Missing signing secrets! Set ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD in GitHub repository Secrets."
+            exit 1
+          fi
+
+      - name: Set up JDK 17
+        if: steps.trigger_gate.outputs.should_check == 'true' && steps.check_release.outputs.exists == 'false'
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Setup Android SDK, NDK & CMake
+        if: steps.trigger_gate.outputs.should_check == 'true' && steps.check_release.outputs.exists == 'false'
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools ndk;27.0.12077973 cmake;3.22.1'
+
+      - name: Decode release keystore
+        if: steps.trigger_gate.outputs.should_check == 'true' && steps.check_release.outputs.exists == 'false'
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$GITHUB_WORKSPACE/release.jks"
+          chmod 600 "$GITHUB_WORKSPACE/release.jks"
+
+      - name: Build signed APKs
+        if: steps.trigger_gate.outputs.should_check == 'true' && steps.check_release.outputs.exists == 'false'
+        env:
+          ANDROID_KEYSTORE_FILE: release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          IS_BETA: ${{ steps.changelog.outputs.is_beta }}
+        run: |
+          chmod +x gradlew
+          if [ "$IS_BETA" = "true" ]; then
+            ./gradlew testDebugUnitTest assembleBeta --stacktrace
+          else
+            ./gradlew testDebugUnitTest assembleRelease --stacktrace
+          fi
+
+      - name: Clean up keystore file
+        if: always()
+        run: rm -f "$GITHUB_WORKSPACE/release.jks"
+
+      - name: Verify APK files exist and are signed
+        if: steps.trigger_gate.outputs.should_check == 'true' && steps.check_release.outputs.exists == 'false'
+        env:
+          IS_BETA: ${{ steps.changelog.outputs.is_beta }}
+        run: |
+          if [ "$IS_BETA" = "true" ]; then
+            APK_DIR="app/build/outputs/apk/beta"
+          else
+            APK_DIR="app/build/outputs/apk/release"
+          fi
+          ls -la "$APK_DIR/"
+          if compgen -G "$APK_DIR/*-unsigned.apk" > /dev/null; then
+            echo "::error::Unsigned APK detected — aborting release publish."
+            exit 1
+          fi
+
+      - name: Publish GitHub Release
+        if: steps.trigger_gate.outputs.should_check == 'true' && steps.check_release.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IS_BETA: ${{ steps.changelog.outputs.is_beta }}
+        run: |
+          TAG="${{ steps.changelog.outputs.tag }}"
+          VERSION="${{ steps.changelog.outputs.version }}"
+          if [ "$IS_BETA" = "true" ]; then
+            APK_DIR="app/build/outputs/apk/beta"
+            EXTRA_FLAGS="--prerelease"
+          else
+            APK_DIR="app/build/outputs/apk/release"
+            EXTRA_FLAGS=""
+          fi
+          gh release create "$TAG" "$APK_DIR"/*.apk \
+            --title "USB Husk Player v${VERSION}" \
+            --notes-file /tmp/release_notes.md \
+            --target "${{ github.sha }}" \
+            $EXTRA_FLAGS
+
+      - name: Send Telegram notification
+        if: steps.trigger_gate.outputs.should_check == 'true' && steps.check_release.outputs.exists == 'false'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID || vars.TELEGRAM_CHAT_ID }}
+          IS_BETA: ${{ steps.changelog.outputs.is_beta }}
+          EVENT_BEFORE: ${{ github.event.before }}
+        run: |
+          TAG="${{ steps.changelog.outputs.tag }}"
+          if [ "$IS_BETA" = "true" ]; then
+            APK_DIR="app/build/outputs/apk/beta"
+          else
+            APK_DIR="app/build/outputs/apk/release"
+          fi
+
+          PREV_REF=""
+          if git rev-parse HEAD^ >/dev/null 2>&1; then
+            PREV_REF=$(git describe --tags --abbrev=0 --exclude="$TAG" --match="release-v*" --match="beta-v*" --match="v[0-9]*" HEAD^ 2>/dev/null || true)
+          fi
+          if [ -z "$PREV_REF" ] && [ -n "$EVENT_BEFORE" ] && [ "$EVENT_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            PREV_REF="$EVENT_BEFORE"
+          elif [ -z "$PREV_REF" ] && git rev-parse HEAD^ >/dev/null 2>&1; then
+            PREV_REF=$(git rev-parse HEAD^)
+          fi
+
+          python3 .github/scripts/notify_telegram.py \
+            --repo "${{ github.repository }}" \
+            --server-url "${{ github.server_url }}" \
+            --version "${{ steps.changelog.outputs.version }}" \
+            --tag "$TAG" \
+            --release-type "${{ steps.changelog.outputs.release_type }}" \
+            --commit-sha "${{ github.sha }}" \
+            --prev-ref "$PREV_REF" \
+            --apk-dir "$APK_DIR"
