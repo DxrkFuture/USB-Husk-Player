@@ -4,6 +4,7 @@ import com.dxrkfuture.usbhuskplayer.Utils.StreamSourceEntity
 import com.dxrkfuture.usbhuskplayer.streaming.OpenSubsonicClient
 import com.dxrkfuture.usbhuskplayer.streaming.RadioBrowserApi
 import com.dxrkfuture.usbhuskplayer.streaming.RadioStationDto
+import com.dxrkfuture.usbhuskplayer.streaming.NetworkStreamBridge
 import com.dxrkfuture.usbhuskplayer.streaming.StreamPlaybackRegistry
 import com.dxrkfuture.usbhuskplayer.streaming.StreamSourceType
 import com.dxrkfuture.usbhuskplayer.streaming.buildFtpStreamUrl
@@ -196,5 +197,43 @@ class StreamingUtilsTest {
             sources
         )
         assertEquals(null, wrongPort)
+    }
+
+    @Test
+    fun filterRedirectHeaders_keepsAuthOnSameOrigin_stripsCrossOrigin() {
+        val headers = mapOf(
+            "Authorization" to "Basic dXNlcjpwdw==",
+            "Cookie" to "sid=123",
+            "X-Custom" to "keep"
+        )
+
+        val sameOrigin = NetworkStreamBridge.filterRedirectHeaders(
+            "https://radio.example.com/playlist.m3u",
+            "https://radio.example.com:443/live.mp3",
+            headers
+        )
+        assertEquals(headers, sameOrigin)
+
+        val crossHost = NetworkStreamBridge.filterRedirectHeaders(
+            "https://radio.example.com/playlist.m3u",
+            "https://cdn.other.net/live.mp3",
+            headers
+        )
+        assertEquals(mapOf("X-Custom" to "keep"), crossHost)
+    }
+
+    @Test
+    fun registerHttp_boundsCacheSizeViaLru() {
+        for (i in 0 until 140) {
+            StreamPlaybackRegistry.registerHttp(
+                "https://lru.test/$i.flac",
+                mapOf("Authorization" to "Bearer $i")
+            )
+        }
+        assertEquals(emptyMap<String, String>(), StreamPlaybackRegistry.getHttpHeaders("https://lru.test/0.flac"))
+        assertEquals(
+            mapOf("Authorization" to "Bearer 139"),
+            StreamPlaybackRegistry.getHttpHeaders("https://lru.test/139.flac")
+        )
     }
 }

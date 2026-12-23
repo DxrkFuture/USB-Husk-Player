@@ -1,22 +1,14 @@
 package com.dxrkfuture.usbhuskplayer.Utils
 
-import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.*
 import android.hardware.usb.UsbDevice
-import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
 import android.os.Build
 
 class UsbAudioManager {
     companion object {
         const val ACTION_USB_PERMISSION = "com.dxrkfuture.usbhuskplayer.USB_PERMISSION"
-
-        fun openDevice(usbDevice: UsbDevice): UsbDeviceConnection? {
-            val context = AppContext.context ?: return null
-            val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager
-            return usbManager.openDevice(usbDevice)
-        }
 
         fun requestPermission(usbDevice: UsbDevice, context: Context) {
             val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager
@@ -50,15 +42,5 @@ class UsbAudioManager {
 
             usbManager.requestPermission(usbDevice, pendingIntent)
         }
-    }
-}
-
-// Вспомогательный класс для доступа к контексту приложения
-@SuppressLint("StaticFieldLeak")
-object AppContext {
-    var context: Context? = null
-
-    fun init(context: Context) {
-        this.context = context.applicationContext
     }
 }

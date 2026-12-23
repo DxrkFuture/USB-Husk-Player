@@ -91,11 +91,6 @@ public:
     // Сканирование одного файла
     AudioMetadataNative scanFile(const std::string& filepath);
 
-    // Быстрая проверка только технической информации
-    bool getTechnicalInfo(const std::string& filepath,
-                          int* sampleRate, int* channels,
-                          int64_t* durationMs, std::string* format);
-
     // Извлечение только обложки (основной метод)
     std::vector<uint8_t> extractCover(const std::string& filepath,
                                       std::string* mimeType = nullptr,
@@ -107,9 +102,6 @@ private:
 
     // Извлечение обложки из потока
     bool extractCoverFromStream(AVFormatContext* fmtCtx, AudioMetadataNative& metadata);
-
-    // Извлечение обложки из тегов (APIC, Picture)
-    bool extractCoverFromTags(AVFormatContext* fmtCtx, AudioMetadataNative& metadata);
 
     // Определение MIME типа по данным
     std::string detectMimeType(const uint8_t* data, size_t size);

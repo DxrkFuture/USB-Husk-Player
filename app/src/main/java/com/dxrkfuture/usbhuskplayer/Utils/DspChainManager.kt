@@ -238,12 +238,14 @@ object DspChainManager {
         }, null)
 
         scope.launch {
-            ensureSeeded(appCtx)
-            syncForCurrentDevice(appCtx, GlobalUtils.getCurrentDeviceId())
+            syncMutex.withLock {
+                ensureSeededLocked(appCtx)
+                syncForCurrentDeviceLocked(appCtx, GlobalUtils.getCurrentDeviceId())
+            }
         }
     }
 
-    private suspend fun ensureSeeded(context: Context) = withContext(Dispatchers.IO) {
+    private suspend fun ensureSeededLocked(context: Context) = withContext(Dispatchers.IO) {
         val dao = AppDatabase.getDatabase(context).dspChainDao()
         if (dao.countBuiltInPresets() == 0) {
             buildFactoryPresets(context).forEach { dao.upsertPreset(it) }
@@ -312,7 +314,13 @@ object DspChainManager {
     }
 
     suspend fun syncForCurrentDevice(context: Context, deviceId: String?) = withContext(Dispatchers.IO) {
-        ensureSeeded(context)
+        syncMutex.withLock {
+            ensureSeededLocked(context)
+            syncForCurrentDeviceLocked(context, deviceId)
+        }
+    }
+
+    private suspend fun syncForCurrentDeviceLocked(context: Context, deviceId: String?) {
         val route = detectRoute(context, deviceId)
         _activeRoute.value = route
 
@@ -333,19 +341,21 @@ object DspChainManager {
 
     /** Полностью перезагружает цепочки и пресеты из БД (после импорта бэкапа или завершения настройки). */
     suspend fun reloadFromDb(context: Context) = withContext(Dispatchers.IO) {
-        ensureSeeded(context)
-        val route = detectRoute(context, GlobalUtils.getCurrentDeviceId())
-        _activeRoute.value = route
-        _selectedRoute.value = route
-        val entity = loadOrCreateRouteEntity(context, route)
-        val state = RouteChainState(
-            route = route,
-            masterEnabled = entity.masterEnabled,
-            activePresetId = entity.activePresetId,
-            nodes = jsonToNodes(entity.nodesJson)
-        )
-        _chainState.value = state
-        pushChainToNative(context, state)
+        syncMutex.withLock {
+            ensureSeededLocked(context)
+            val route = detectRoute(context, GlobalUtils.getCurrentDeviceId())
+            _activeRoute.value = route
+            _selectedRoute.value = route
+            val entity = loadOrCreateRouteEntity(context, route)
+            val state = RouteChainState(
+                route = route,
+                masterEnabled = entity.masterEnabled,
+                activePresetId = entity.activePresetId,
+                nodes = jsonToNodes(entity.nodesJson)
+            )
+            _chainState.value = state
+            pushChainToNative(context, state)
+        }
     }
 
     /** Сбрасывает состояние DSP цепочки в памяти и нативном слое при полном сбросе настроек. */
@@ -368,15 +378,17 @@ object DspChainManager {
 
     /** Переключить просматриваемый/редактируемый профиль устройства в UI */
     suspend fun selectRouteForEditing(context: Context, route: AudioRouteType) = withContext(Dispatchers.IO) {
-        ensureSeeded(context)
-        _selectedRoute.value = route
-        val entity = loadOrCreateRouteEntity(context, route)
-        _chainState.value = RouteChainState(
-            route = route,
-            masterEnabled = entity.masterEnabled,
-            activePresetId = entity.activePresetId,
-            nodes = jsonToNodes(entity.nodesJson)
-        )
+        syncMutex.withLock {
+            ensureSeededLocked(context)
+            _selectedRoute.value = route
+            val entity = loadOrCreateRouteEntity(context, route)
+            _chainState.value = RouteChainState(
+                route = route,
+                masterEnabled = entity.masterEnabled,
+                activePresetId = entity.activePresetId,
+                nodes = jsonToNodes(entity.nodesJson)
+            )
+        }
     }
 
     private suspend fun loadOrCreateRouteEntity(context: Context, route: AudioRouteType): RouteDspChainEntity {
@@ -395,6 +407,15 @@ object DspChainManager {
         context: Context,
         transform: (RouteChainState) -> RouteChainState
     ) = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            updateCurrentChainLocked(context, transform)
+        }
+    }
+
+    private suspend fun updateCurrentChainLocked(
+        context: Context,
+        transform: (RouteChainState) -> RouteChainState
+    ) {
         val updated = transform(_chainState.value)
         _chainState.value = updated
         val dao = AppDatabase.getDatabase(context).dspChainDao()
@@ -441,55 +462,61 @@ object DspChainManager {
         updatedNode: DspNodeDto,
         persistToDb: Boolean = true
     ) = withContext(Dispatchers.IO) {
-        val updated = _chainState.value.let { st ->
-            st.copy(
-                activePresetId = -1L,
-                nodes = st.nodes.map { if (it.id == updatedNode.id) updatedNode else it }
-            )
-        }
-        _chainState.value = updated
-
-        if (persistToDb) {
-            AppDatabase.getDatabase(context).dspChainDao().saveRouteChain(
-                RouteDspChainEntity(
-                    routeKey = updated.route.key,
-                    masterEnabled = updated.masterEnabled,
-                    activePresetId = updated.activePresetId,
-                    nodesJson = nodesToJson(updated.nodes),
-                    updatedAt = System.currentTimeMillis()
+        syncMutex.withLock {
+            val updated = _chainState.value.let { st ->
+                st.copy(
+                    activePresetId = -1L,
+                    nodes = st.nodes.map { if (it.id == updatedNode.id) updatedNode else it }
                 )
-            )
-        }
+            }
+            _chainState.value = updated
 
-        if (updated.route == _activeRoute.value) {
-            pushChainToNative(context, updated)
+            if (persistToDb) {
+                AppDatabase.getDatabase(context).dspChainDao().saveRouteChain(
+                    RouteDspChainEntity(
+                        routeKey = updated.route.key,
+                        masterEnabled = updated.masterEnabled,
+                        activePresetId = updated.activePresetId,
+                        nodesJson = nodesToJson(updated.nodes),
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+
+            if (updated.route == _activeRoute.value) {
+                pushChainToNative(context, updated)
+            }
         }
     }
 
     suspend fun persistCurrentChain(context: Context) = withContext(Dispatchers.IO) {
-        val cur = _chainState.value
-        AppDatabase.getDatabase(context).dspChainDao().saveRouteChain(
-            RouteDspChainEntity(
-                routeKey = cur.route.key,
-                masterEnabled = cur.masterEnabled,
-                activePresetId = cur.activePresetId,
-                nodesJson = nodesToJson(cur.nodes),
-                updatedAt = System.currentTimeMillis()
+        syncMutex.withLock {
+            val cur = _chainState.value
+            AppDatabase.getDatabase(context).dspChainDao().saveRouteChain(
+                RouteDspChainEntity(
+                    routeKey = cur.route.key,
+                    masterEnabled = cur.masterEnabled,
+                    activePresetId = cur.activePresetId,
+                    nodesJson = nodesToJson(cur.nodes),
+                    updatedAt = System.currentTimeMillis()
+                )
             )
-        )
+        }
     }
 
     /** Повторно применяет цепочку активного выхода (например, после редактирования EQ в AutoEqScreen) */
     suspend fun reapplyActiveRoute(context: Context) = withContext(Dispatchers.IO) {
-        val route = _activeRoute.value
-        val entity = loadOrCreateRouteEntity(context, route)
-        val state = RouteChainState(
-            route = route,
-            masterEnabled = entity.masterEnabled,
-            activePresetId = entity.activePresetId,
-            nodes = jsonToNodes(entity.nodesJson)
-        )
-        pushChainToNative(context, state)
+        syncMutex.withLock {
+            val route = _activeRoute.value
+            val entity = loadOrCreateRouteEntity(context, route)
+            val state = RouteChainState(
+                route = route,
+                masterEnabled = entity.masterEnabled,
+                activePresetId = entity.activePresetId,
+                nodes = jsonToNodes(entity.nodesJson)
+            )
+            pushChainToNative(context, state)
+        }
     }
 
     suspend fun setMasterEnabled(context: Context, enabled: Boolean) {
@@ -516,21 +543,23 @@ object DspChainManager {
         description: String = "",
         bindToCurrentRoute: Boolean = true
     ): Long = withContext(Dispatchers.IO) {
-        val st = _chainState.value
-        val dao = AppDatabase.getDatabase(context).dspChainDao()
-        val id = dao.upsertPreset(
-            DspChainPresetEntity(
-                name = name.trim(),
-                description = description.trim(),
-                targetRouteKey = if (bindToCurrentRoute) st.route.key else "",
-                nodesJson = nodesToJson(st.nodes),
-                isBuiltIn = false,
-                updatedAt = System.currentTimeMillis()
+        syncMutex.withLock {
+            val st = _chainState.value
+            val dao = AppDatabase.getDatabase(context).dspChainDao()
+            val id = dao.upsertPreset(
+                DspChainPresetEntity(
+                    name = name.trim(),
+                    description = description.trim(),
+                    targetRouteKey = if (bindToCurrentRoute) st.route.key else "",
+                    nodesJson = nodesToJson(st.nodes),
+                    isBuiltIn = false,
+                    updatedAt = System.currentTimeMillis()
+                )
             )
-        )
-        _presets.value = dao.getAllPresets()
-        updateCurrentChain(context) { it.copy(activePresetId = id) }
-        id
+            _presets.value = dao.getAllPresets()
+            updateCurrentChainLocked(context) { it.copy(activePresetId = id) }
+            id
+        }
     }
 
     suspend fun updatePreset(
@@ -538,29 +567,35 @@ object DspChainManager {
         preset: DspChainPresetEntity,
         overwriteWithCurrentChain: Boolean = false
     ) = withContext(Dispatchers.IO) {
-        val dao = AppDatabase.getDatabase(context).dspChainDao()
-        val updated = preset.copy(
-            nodesJson = if (overwriteWithCurrentChain) nodesToJson(_chainState.value.nodes) else preset.nodesJson,
-            updatedAt = System.currentTimeMillis()
-        )
-        dao.upsertPreset(updated)
-        _presets.value = dao.getAllPresets()
+        syncMutex.withLock {
+            val dao = AppDatabase.getDatabase(context).dspChainDao()
+            val updated = preset.copy(
+                nodesJson = if (overwriteWithCurrentChain) nodesToJson(_chainState.value.nodes) else preset.nodesJson,
+                updatedAt = System.currentTimeMillis()
+            )
+            dao.upsertPreset(updated)
+            _presets.value = dao.getAllPresets()
+        }
     }
 
     suspend fun deletePreset(context: Context, presetId: Long) = withContext(Dispatchers.IO) {
-        val dao = AppDatabase.getDatabase(context).dspChainDao()
-        dao.deletePresetById(presetId)
-        _presets.value = dao.getAllPresets()
-        if (_chainState.value.activePresetId == presetId) {
-            updateCurrentChain(context) { it.copy(activePresetId = -1L) }
+        syncMutex.withLock {
+            val dao = AppDatabase.getDatabase(context).dspChainDao()
+            dao.deletePresetById(presetId)
+            _presets.value = dao.getAllPresets()
+            if (_chainState.value.activePresetId == presetId) {
+                updateCurrentChainLocked(context) { it.copy(activePresetId = -1L) }
+            }
         }
     }
 
     suspend fun restoreDefaultPresets(context: Context) = withContext(Dispatchers.IO) {
-        val dao = AppDatabase.getDatabase(context).dspChainDao()
-        dao.deleteBuiltInPresets()
-        buildFactoryPresets(context).forEach { dao.upsertPreset(it) }
-        _presets.value = dao.getAllPresets()
+        syncMutex.withLock {
+            val dao = AppDatabase.getDatabase(context).dspChainDao()
+            dao.deleteBuiltInPresets()
+            buildFactoryPresets(context).forEach { dao.upsertPreset(it) }
+            _presets.value = dao.getAllPresets()
+        }
     }
 
     // ── Синхронизация из AutoEqScreen ────────────────────────────────────────
@@ -574,7 +609,7 @@ object DspChainManager {
         preampDb: Float? = null
     ) = withContext(Dispatchers.IO) {
         syncMutex.withLock {
-            ensureSeeded(context)
+            ensureSeededLocked(context)
             val route = _activeRoute.value
             val curState = if (_selectedRoute.value == route) {
                 _chainState.value
@@ -745,13 +780,13 @@ object DspChainManager {
     }
 
     private suspend fun pushEqBandsForNode(db: AppDatabase, node: DspNodeDto) {
-        if (node.eqProfileId <= 0L) {
+        val profile = if (node.eqProfileId > 0L) db.eqProfileDao().getById(node.eqProfileId) else null
+        if (profile == null) {
             NativeAudioPlayer.nativeSetEqNodeBands(
                 node.id, "EQ", FloatArray(0), FloatArray(0), FloatArray(0), IntArray(0)
             )
             return
         }
-        val profile = db.eqProfileDao().getById(node.eqProfileId) ?: return
         val freqs = ArrayList<Float>()
         val gains = ArrayList<Float>()
         val qs    = ArrayList<Float>()

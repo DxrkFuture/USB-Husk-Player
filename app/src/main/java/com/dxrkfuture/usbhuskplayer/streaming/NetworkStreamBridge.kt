@@ -155,7 +155,7 @@ object NetworkStreamBridge {
                 .url(targetUrl)
                 .header("User-Agent", "HuskPlayer/1.0")
                 .header("Icy-MetaData", "1")
-            headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+            filterRedirectHeaders(url, targetUrl, headers).forEach { (k, v) -> reqBuilder.header(k, v) }
             val call = StreamHttpClients.streamClient.newCall(reqBuilder.build())
             currentCall = call
             val resp = call.execute()
@@ -501,6 +501,33 @@ object NetworkStreamBridge {
     fun onNativeStreamMetadata(title: String, artist: String) {
         if (title.isBlank() && artist.isBlank()) return
         StreamPlaybackRegistry.onLiveMetadata?.invoke(null, title, artist)
+    }
+
+    internal fun filterRedirectHeaders(
+        sourceUrl: String,
+        targetUrl: String,
+        headers: Map<String, String>
+    ): Map<String, String> {
+        if (headers.isEmpty()) return emptyMap()
+        val srcUri = try { java.net.URI(sourceUrl) } catch (_: Exception) { null }
+        val dstUri = try { java.net.URI(targetUrl) } catch (_: Exception) { null }
+        val sameOrigin = srcUri != null && dstUri != null &&
+            srcUri.scheme.equals(dstUri.scheme, ignoreCase = true) &&
+            srcUri.host.equals(dstUri.host, ignoreCase = true) &&
+            effectivePort(srcUri) == effectivePort(dstUri)
+        if (sameOrigin) return headers
+        return headers.filterKeys { k ->
+            !k.equals("Authorization", ignoreCase = true) &&
+                !k.equals("Cookie", ignoreCase = true) &&
+                !k.equals("Proxy-Authorization", ignoreCase = true)
+        }
+    }
+
+    private fun effectivePort(uri: java.net.URI): Int = when {
+        uri.port > 0 -> uri.port
+        uri.scheme.equals("https", ignoreCase = true) -> 443
+        uri.scheme.equals("http", ignoreCase = true) -> 80
+        else -> -1
     }
 
     private fun parseFtpConfigFromUrl(url: String): StreamPlaybackRegistry.FtpConfig {

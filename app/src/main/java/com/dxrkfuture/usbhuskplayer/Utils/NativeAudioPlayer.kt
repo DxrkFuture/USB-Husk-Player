@@ -1,9 +1,7 @@
 package com.dxrkfuture.usbhuskplayer.Utils
 
 import android.content.Context
-import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
-import android.os.Build
 
 class NativeAudioPlayer {
     companion object {
@@ -89,31 +87,10 @@ class NativeAudioPlayer {
         @JvmStatic external fun nativeGetCoverArt(filePath: String): ByteArray?
         @JvmStatic external fun nativeHasCoverArt(filePath: String): Boolean
 
-        @JvmStatic external fun nativeOpenUsbDevice(
-            vid: Int, pid: Int, fd: Int,
-            busNumber: Int, deviceAddress: Int,
-            sampleRate: Int, channels: Int, bitDepth: Int
-        ): Long
-
-        @JvmStatic external fun nativeWriteUsbAudio(
-            handle: Long, audioData: ByteArray, size: Int
-        ): Boolean
-
-        @JvmStatic external fun nativeCloseUsbDevice(handle: Long)
-        @JvmStatic external fun nativeGetUsbSupportedFormats(handle: Long): Array<String>?
-        @JvmStatic external fun nativeSetUsbVolume(handle: Long, controlName: String, channel: String, volumePercent: Int): Boolean
-        @JvmStatic external fun nativeGetUsbVolume(handle: Long, controlName: String, channel: String): Int
-        @JvmStatic external fun nativeGetUsbVolumeChannels(handle: Long): Map<String, Map<String, Int>>
-
         @JvmStatic external fun nativeSetPendingUsbFd(fd: Int)
-
-        @JvmStatic external fun nativeTestDecodeFile(filePath: String, maxSamples: Int): ByteArray?
-        @JvmStatic external fun nativeDumpRawAudio(filePath: String, outputPath: String): Boolean
-        @JvmStatic external fun nativeGetFileInfo(filePath: String): Map<String, Any>?
     }
 
     private var isInitialized = false
-    private var usbHandle: Long = 0
     private var usbConnection: UsbDeviceConnection? = null
     private var ownsUsbConnection = false
 
@@ -202,104 +179,9 @@ class NativeAudioPlayer {
         // Не закрываем usbConnection — GlobalUtils.closeActiveUsbConnection() делает это
         usbConnection = null
         ownsUsbConnection = false
-        usbHandle = 0
     }
 
     fun setVolume(device: String, volumePercent: Int): Boolean {
         return nativeSetVolume(device, volumePercent)
-    }
-
-    fun openUsbDevice(
-        context: Context, usbDevice: UsbDevice,
-        sampleRate: Int, channels: Int, bitDepth: Int
-    ): Long {
-        val connection = UsbAudioManager.openDevice(usbDevice)
-        if (connection == null) {
-            UsbAudioManager.requestPermission(usbDevice, context)
-            return 0L
-        }
-
-        usbConnection = connection
-        ownsUsbConnection = true
-
-        val fd = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            connection.fileDescriptor ?: -1
-        } else {
-            -1
-        }
-
-        val busNumber = try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                val f = UsbDevice::class.java.getDeclaredField("mBusNumber")
-                f.isAccessible = true
-                f.get(usbDevice) as? Int ?: 0
-            } else 0
-        } catch (e: Exception) { 0 }
-
-        val deviceAddress = try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                val f = UsbDevice::class.java.getDeclaredField("mDeviceAddress")
-                f.isAccessible = true
-                f.get(usbDevice) as? Int ?: 0
-            } else 0
-        } catch (e: Exception) { 0 }
-
-        usbHandle = nativeOpenUsbDevice(
-            usbDevice.vendorId, usbDevice.productId, fd,
-            busNumber, deviceAddress, sampleRate, channels, bitDepth
-        )
-        return usbHandle
-    }
-
-    fun writeToUsbDevice(audioData: ByteArray): Boolean {
-        return if (usbHandle != 0L) nativeWriteUsbAudio(usbHandle, audioData, audioData.size)
-        else false
-    }
-
-    fun getUsbSupportedFormats(): Array<String> {
-        return if (usbHandle != 0L) nativeGetUsbSupportedFormats(usbHandle) ?: emptyArray()
-        else emptyArray()
-    }
-
-    fun closeUsbDevice() {
-        if (usbHandle != 0L) {
-            nativeCloseUsbDevice(usbHandle)
-            usbHandle = 0
-        }
-        if (ownsUsbConnection) {
-            usbConnection?.close()
-        }
-        usbConnection = null
-        ownsUsbConnection = false
-    }
-
-    fun setUsbVolume(handle: Long, controlName: String, channel: String, volumePercent: Int): Boolean {
-        return if (handle != 0L) nativeSetUsbVolume(handle, controlName, channel, volumePercent)
-        else false
-    }
-
-    fun getUsbVolume(handle: Long, controlName: String, channel: String): Int {
-        return if (handle != 0L) nativeGetUsbVolume(handle, controlName, channel)
-        else 0
-    }
-
-    fun getUsbVolumeChannels(handle: Long): Map<String, Map<String, Int>> {
-        return if (handle != 0L) nativeGetUsbVolumeChannels(handle) ?: emptyMap()
-        else emptyMap()
-    }
-
-    fun testDecodeFile(filePath: String, maxSamples: Int = 1024): ByteArray? {
-        return try { nativeTestDecodeFile(filePath, maxSamples) }
-        catch (e: Exception) { e.printStackTrace(); null }
-    }
-
-    fun dumpRawAudioToFile(inputPath: String, outputPath: String): Boolean {
-        return try { nativeDumpRawAudio(inputPath, outputPath) }
-        catch (e: Exception) { e.printStackTrace(); false }
-    }
-
-    fun getFileInfo(filePath: String): Map<String, Any>? {
-        return try { nativeGetFileInfo(filePath) }
-        catch (e: Exception) { e.printStackTrace(); null }
     }
 }

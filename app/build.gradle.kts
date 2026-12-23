@@ -27,8 +27,8 @@ android {
         applicationId = "com.dxrkfuture.usbhuskplayer"
         minSdk = 26
         targetSdk = 34
-        versionCode = 27
-        versionName = "1.2.1"
+        versionCode = 28
+        versionName = "1.2.2"
 
         // НАСТРОЙКИ ДЛЯ НАТИВНОГО КОДА
         externalNativeBuild {
@@ -181,7 +181,6 @@ dependencies {
     implementation(libs.androidx.ui.graphics)
     implementation(libs.androidx.material3)
     implementation(libs.androidx.ui.tooling.preview)
-    implementation(libs.firebase.crashlytics.buildtools)
     // runtime navigation — ок, но не тяни compose 2.10
     implementation(libs.androidx.navigation.runtime.android)
     implementation(libs.androidx.appcompat)

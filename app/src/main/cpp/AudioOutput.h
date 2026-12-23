@@ -4,7 +4,6 @@
 #include <string>
 #include <memory>
 #include <atomic>
-#include <mutex>
 #include <aaudio/AAudio.h>
 #include "config.h"
 #include "libusb.h"
@@ -63,9 +62,6 @@ private:
     std::atomic<bool>               aaudioFormatChanged_{false};
 
     void initAAudioRingAndFade();
-
-    // Защищает aaudioRingBuf_ от гонки writeAAudio() ↔ closeAAudio() ↔ callback
-    std::mutex                       aaudioRingMutex_;
 
     AudioOutputConfig config_;
     std::atomic<bool>       isOpen_{false};

@@ -10,8 +10,6 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.media.AudioFormat
-import android.media.AudioTrack
 import androidx.media.VolumeProviderCompat
 import android.os.Binder
 import android.os.Build
@@ -181,12 +179,6 @@ class AudioPlaybackService : Service() {
             updateNotification(isPlaying = GlobalUtils.isPlaying.value)
         }
     }
-
-    // Беззвучный AudioTrack-маячок: нужен только для того, чтобы MediaSessionService
-    // в Android 8+ гарантированно перехватывал аппаратные кнопки громкости при выключенном экране,
-    // так как реальный звук идёт через libusb в обход системного микшера.
-    private var silentAudioTrack: AudioTrack? = null
-
 
     // ── AudioFocus ────────────────────────────────────────────────────────────
     private lateinit var audioManager: AudioManager

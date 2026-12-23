@@ -608,61 +608,6 @@ bool AudioMetadataScanner::extractCoverFromStream(AVFormatContext* fmtCtx, Audio
     return false;
 }
 
-bool AudioMetadataScanner::extractCoverFromTags(AVFormatContext* fmtCtx, AudioMetadataNative& metadata) {
-    if (!fmtCtx) return false;
-
-    // Ищем обложку в тегах APIC (ID3v2) или METADATA_BLOCK_PICTURE (FLAC)
-    AVDictionary* dict = fmtCtx->metadata;
-    if (!dict) return false;
-
-    AVDictionaryEntry* tag = nullptr;
-    while ((tag = av_dict_get(dict, "", tag, AV_DICT_IGNORE_SUFFIX))) {
-        if (!tag->key || !tag->value) continue;
-
-        std::string key = toLower(tag->key);
-
-        // Проверяем различные ключи, которые могут содержать обложку
-        if (key == "apic" || key == "cover" || key == "coverart" ||
-            key == "metadata_block_picture" || key == "picture" ||
-            key == "covr") { // Для MP4
-
-            const uint8_t* data = reinterpret_cast<const uint8_t*>(tag->value);
-            size_t data_size = strlen(tag->value);
-
-            if (data_size > 0 && data_size <= AudioMetadataNative::MAX_COVER_SIZE) {
-                // Проверяем, похожи ли данные на изображение
-                if (data_size >= 4) {
-                    // Проверка на PNG
-                    if (data[0] == 0x89 && data[1] == 0x50 &&
-                        data[2] == 0x4E && data[3] == 0x47) {
-                        metadata.coverData.assign(data, data + data_size);
-                        metadata.coverMimeType = "image/png";
-                        LOGI("Extracted PNG cover from tags: %zu bytes", data_size);
-                        return true;
-                    }
-                        // Проверка на JPEG
-                    else if (data[0] == 0xFF && data[1] == 0xD8 &&
-                             data[2] == 0xFF && (data[3] == 0xE0 || data[3] == 0xE1 || data[3] == 0xE8)) {
-                        metadata.coverData.assign(data, data + data_size);
-                        metadata.coverMimeType = "image/jpeg";
-                        LOGI("Extracted JPEG cover from tags: %zu bytes", data_size);
-                        return true;
-                    }
-                        // Проверка на BMP
-                    else if (data[0] == 0x42 && data[1] == 0x4D) {
-                        metadata.coverData.assign(data, data + data_size);
-                        metadata.coverMimeType = "image/bmp";
-                        LOGI("Extracted BMP cover from tags: %zu bytes", data_size);
-                        return true;
-                    }
-                }
-            }
-        }
-    }
-
-    return false;
-}
-
 std::string AudioMetadataScanner::detectMimeType(const uint8_t* data, size_t size) {
     if (!data || size < 4) return "application/octet-stream";
 
@@ -700,62 +645,6 @@ std::string AudioMetadataScanner::detectMimeType(const uint8_t* data, size_t siz
     }
 
     return "application/octet-stream";
-}
-
-bool AudioMetadataScanner::getTechnicalInfo(const std::string& filepath,
-                                            int* sampleRate, int* channels,
-                                            int64_t* durationMs, std::string* format) {
-    AVFormatContext* fmtCtx = nullptr;
-
-    if (avformat_open_input(&fmtCtx, filepath.c_str(), nullptr, nullptr) < 0) {
-        return false;
-    }
-
-    if (avformat_find_stream_info(fmtCtx, nullptr) < 0) {
-        avformat_close_input(&fmtCtx);
-        return false;
-    }
-
-    // Ищем аудио поток
-    for (unsigned int i = 0; i < fmtCtx->nb_streams; i++) {
-        AVStream* stream = fmtCtx->streams[i];
-        if (!stream || !stream->codecpar) continue;
-
-        if (stream->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) {
-            AVCodecParameters* codecPar = stream->codecpar;
-
-            if (sampleRate) *sampleRate = codecPar->sample_rate;
-            if (channels) *channels = codecPar->ch_layout.nb_channels;
-
-            // Формат семплов
-            AVSampleFormat sampleFormat = (AVSampleFormat)codecPar->format;
-            if (format && sampleFormat != AV_SAMPLE_FMT_NONE) {
-                const char* fmtName = av_get_sample_fmt_name(sampleFormat);
-                if (fmtName) {
-                    *format = fmtName;
-                } else {
-                    *format = "Unknown";
-                }
-            }
-
-            if (durationMs) {
-                if (fmtCtx->duration != AV_NOPTS_VALUE) {
-                    *durationMs = (fmtCtx->duration * 1000) / AV_TIME_BASE;
-                } else if (stream->duration != AV_NOPTS_VALUE) {
-                    AVRational timeBase = stream->time_base;
-                    *durationMs = (stream->duration * 1000 * timeBase.num) / timeBase.den;
-                } else {
-                    *durationMs = 0;
-                }
-            }
-
-            avformat_close_input(&fmtCtx);
-            return true;
-        }
-    }
-
-    avformat_close_input(&fmtCtx);
-    return false;
 }
 
 std::vector<uint8_t> AudioMetadataScanner::extractCover(const std::string& filepath,

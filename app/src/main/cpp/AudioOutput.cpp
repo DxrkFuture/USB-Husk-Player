@@ -463,10 +463,8 @@ void AudioOutput::initAAudioRingAndFade() {
     const size_t raw = (size_t)std::min<uint64_t>(raw64, 64ULL * 1024ULL * 1024ULL);
     const size_t block = frameBytes * 256;
     const size_t ringSz = ((raw + block - 1) / block) * block;
-    {
-        std::lock_guard<std::mutex> lock(aaudioRingMutex_);
-        aaudioRingBuf_ = std::make_unique<AudioRingBuffer>(ringSz);
-    }
+    // Вызывается только до старта AAudio-потока или после AAudioStream_requestStop/close.
+    aaudioRingBuf_ = std::make_unique<AudioRingBuffer>(ringSz);
 
     aaudioMuted_.store(false, std::memory_order_relaxed);
     aaudioFlushPending_.store(false, std::memory_order_relaxed);
@@ -570,10 +568,7 @@ void AudioOutput::closeAAudio() {
         AAudioStream_close(aaudioStream_);
         aaudioStream_ = nullptr;
     }
-    {
-        std::lock_guard<std::mutex> lock(aaudioRingMutex_);
-        aaudioRingBuf_.reset();
-    }
+    aaudioRingBuf_.reset();
     aaudioFormat_ = {};
 
     aaudioDeviceId_.store(0, std::memory_order_release);
@@ -604,9 +599,15 @@ void AudioOutput::unmuteAAudio() {
         if (aaudioFadeOutRemaining_.load(std::memory_order_relaxed) <= 0) break;
         aaudio_sleep_ms(1);
     }
-    {
-        std::lock_guard<std::mutex> lock(aaudioRingMutex_);
-        if (aaudioRingBuf_) aaudioRingBuf_->reset();
+    // Сбрасываем буфер через SPSC-флаг на стороне аудио-колбэка без мьютекса.
+    aaudioFlushPending_.store(true, std::memory_order_release);
+    for (int i = 0; i < 25; ++i) {
+        if (!aaudioFlushPending_.load(std::memory_order_acquire) ||
+            !aaudioRunning_.load(std::memory_order_acquire) ||
+            aaudioDisconnected_.load(std::memory_order_acquire)) {
+            break;
+        }
+        aaudio_sleep_ms(1);
     }
 
     aaudioFadeOutRemaining_.store(0, std::memory_order_relaxed);
@@ -638,12 +639,8 @@ void AudioOutput::drainAndMuteAAudio() {
            !aaudioSeekInterrupt_.load(std::memory_order_acquire) &&
            waited < 1500)
     {
-        size_t buffered = 0;
-        {
-            std::lock_guard<std::mutex> lock(aaudioRingMutex_);
-            if (!aaudioRingBuf_) return;
-            buffered = aaudioRingBuf_->size();
-        }
+        if (!aaudioRingBuf_) return;
+        size_t buffered = aaudioRingBuf_->size();
         if (buffered <= fadeBytes) break;
         aaudio_sleep_ms(5);
         waited += 5;
@@ -670,13 +667,9 @@ ssize_t AudioOutput::writeAAudio(const uint8_t* data, size_t size) {
         if (aaudioSeekInterrupt_.load(std::memory_order_acquire)) {
             return (ssize_t)size;
         }
-        size_t pushed = 0;
-        {
-            std::lock_guard<std::mutex> lock(aaudioRingMutex_);
-            if (aaudioRingBuf_) {
-                pushed = aaudioRingBuf_->write(data + written, size - written);
-            }
-        }
+        size_t pushed = aaudioRingBuf_
+                        ? aaudioRingBuf_->write(data + written, size - written)
+                        : 0;
         written += pushed;
         if (written < size) {
             struct timespec ts = {0, 1000000L};
@@ -705,10 +698,7 @@ aaudio_data_callback_result_t AudioOutput::aaudioDataCallback(
 
     if (self->aaudioFlushPending_.exchange(false, std::memory_order_acq_rel)) {
         self->aaudioSeekInterrupt_.store(false, std::memory_order_release);
-        {
-            std::lock_guard<std::mutex> lock(self->aaudioRingMutex_);
-            if (self->aaudioRingBuf_) self->aaudioRingBuf_->reset();
-        }
+        if (self->aaudioRingBuf_) self->aaudioRingBuf_->reset();
         self->aaudioAudible_.store(false, std::memory_order_relaxed);
         std::memset(out, 0, totalBytes);
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
@@ -723,20 +713,17 @@ aaudio_data_callback_result_t AudioOutput::aaudioDataCallback(
     }
 
     size_t got = 0;
-    {
-        std::lock_guard<std::mutex> lock(self->aaudioRingMutex_);
-        size_t prebuf = self->aaudioPrebufferBytes_.load(std::memory_order_relaxed);
-        if (prebuf > 0 && self->aaudioRingBuf_) {
-            if (self->aaudioRingBuf_->size() < prebuf) {
-                std::memset(out, 0, totalBytes);
-                return AAUDIO_CALLBACK_RESULT_CONTINUE;
-            }
-            self->aaudioPrebufferBytes_.store(0, std::memory_order_relaxed);
+    size_t prebuf = self->aaudioPrebufferBytes_.load(std::memory_order_relaxed);
+    if (prebuf > 0 && self->aaudioRingBuf_) {
+        if (self->aaudioRingBuf_->size() < prebuf) {
+            std::memset(out, 0, totalBytes);
+            return AAUDIO_CALLBACK_RESULT_CONTINUE;
         }
+        self->aaudioPrebufferBytes_.store(0, std::memory_order_relaxed);
+    }
 
-        if (self->aaudioRingBuf_) {
-            got = self->aaudioRingBuf_->read(out, totalBytes);
-        }
+    if (self->aaudioRingBuf_) {
+        got = self->aaudioRingBuf_->read(out, totalBytes);
     }
     const int framesGot = (got > 0) ? (int)(got / frameBytes) : 0;
 

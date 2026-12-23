@@ -6,9 +6,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import okhttp3.Credentials
 import java.net.URI
-import java.util.concurrent.ConcurrentHashMap
+import java.util.Collections
 
 object StreamPlaybackRegistry {
+    private const val MAX_CACHED_STREAMS = 128
+
+    private fun <V> boundedLruMap(): MutableMap<String, V> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, V>(32, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, V>?): Boolean =
+                size > MAX_CACHED_STREAMS
+        }
+    )
+
     data class FtpConfig(
         val host: String,
         val port: Int,
@@ -20,8 +29,8 @@ object StreamPlaybackRegistry {
 
     @Volatile
     private var appContext: Context? = null
-    private val httpHeaders = ConcurrentHashMap<String, Map<String, String>>()
-    private val ftpConfigs = ConcurrentHashMap<String, FtpConfig>()
+    private val httpHeaders = boundedLruMap<Map<String, String>>()
+    private val ftpConfigs = boundedLruMap<FtpConfig>()
 
     @Volatile
     var onLiveMetadata: ((streamUrl: String?, title: String, artist: String) -> Unit)? = null

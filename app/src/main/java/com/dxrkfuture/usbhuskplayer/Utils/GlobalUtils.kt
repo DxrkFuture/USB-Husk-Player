@@ -360,7 +360,7 @@ object GlobalUtils {
         onProgress: (current: Int, total: Int, currentFolder: String) -> Unit,
         onBatchProcessed: (List<AudioFile>) -> Unit = {},
         coroutineScope: CoroutineScope? = null
-    ) = withContext(Dispatchers.IO) {
+    ): List<String> = withContext(Dispatchers.IO) {
         try {
             val allFilesWithFolder = mutableListOf<Pair<String, AudioFile>>()
             for (folder in musicFolders) {
@@ -374,7 +374,7 @@ object GlobalUtils {
                 withContext(Dispatchers.Main) {
                     onProgress(0, 0, musicFolders.firstOrNull().orEmpty())
                 }
-                return@withContext
+                return@withContext emptyList()
             }
 
             withContext(Dispatchers.Main) {
@@ -480,6 +480,7 @@ object GlobalUtils {
                 onProgress(totalFiles, totalFiles, musicFolders.lastOrNull().orEmpty())
             }
             logDebug("Сканирование завершено. Обработано: $totalFiles файлов (потоков: $concurrency)")
+            return@withContext allFilesWithFolder.map { it.second.path }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

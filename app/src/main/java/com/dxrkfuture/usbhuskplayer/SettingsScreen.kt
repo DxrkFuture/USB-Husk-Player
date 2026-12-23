@@ -337,9 +337,6 @@ fun PlayerAudioSettings(onBack: () -> Unit) {
     var bufferInput by remember { mutableStateOf("1000") }
     var bufferHasFocus by remember { mutableStateOf(false) }
 
-    var resampleSettings by remember { mutableStateOf(ResampleSettings.getDefault(context)) }
-    var resamplingExpanded by remember { mutableStateOf(false) }
-
     val activeDeviceId by GlobalUtils.selectedDeviceId.collectAsState()
 
     LaunchedEffect(activeDeviceId) {
@@ -395,20 +392,6 @@ fun PlayerAudioSettings(onBack: () -> Unit) {
         }
     }
 
-    fun saveResample(updated: ResampleSettings) {
-        resampleSettings = updated
-        scope.launch(Dispatchers.IO) {
-            db.resampleSettingsDao().saveSettings(
-                ResampleSettingsEntity(
-                    0,
-                    updated.sampleRateMap,
-                    updated.bitDepthMap,
-                    updated.formatMap
-                )
-            )
-        }
-    }
-
     LaunchedEffect(Unit) {
         val settings = withContext(Dispatchers.IO) { db.appSettingsDao().getSettings() }
         val buf = (settings?.bufferSize ?: 1000).coerceIn(50, 2000)
@@ -420,11 +403,6 @@ fun PlayerAudioSettings(onBack: () -> Unit) {
         isLoadingDevices = true
         audioDevices = withContext(Dispatchers.IO) { GlobalUtils.getAudioDevices() }
         isLoadingDevices = false
-
-        val savedResample = withContext(Dispatchers.IO) { db.resampleSettingsDao().getSettings() }
-        savedResample?.let {
-            resampleSettings = ResampleSettings(it.sampleRateMap, it.bitDepthMap, it.formatMap)
-        }
     }
 
     Scaffold(
@@ -603,217 +581,7 @@ fun PlayerAudioSettings(onBack: () -> Unit) {
                 )
             )
 
-            Spacer(Modifier.height(18.dp))
-            HuskSectionLabel(stringResource(R.string.settings_resampling_section))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { resamplingExpanded = !resamplingExpanded }
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Default.Tune,
-                    null,
-                    Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.width(14.dp))
-                Text(
-                    stringResource(R.string.settings_resampling_expand),
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f)
-                )
-                Icon(
-                    if (resamplingExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                )
-            }
-
-            AnimatedVisibility(visible = resamplingExpanded) {
-                val originalStr = stringResource(R.string.resample_original)
-                val rateOptions = listOf(
-                    0 to originalStr,
-                    44100 to stringResource(R.string.resample_441),
-                    48000 to stringResource(R.string.resample_48),
-                    88200 to stringResource(R.string.resample_882),
-                    96000 to stringResource(R.string.resample_96),
-                    176400 to stringResource(R.string.resample_1764),
-                    192000 to stringResource(R.string.resample_192),
-                    352800 to stringResource(R.string.resample_3528),
-                    384000 to stringResource(R.string.resample_384)
-                )
-                val bitOptions = listOf(
-                    0 to originalStr,
-                    16 to stringResource(R.string.bitdepth_16),
-                    24 to stringResource(R.string.bitdepth_24),
-                    32 to stringResource(R.string.bitdepth_32)
-                )
-                val formatOptions = listOf(originalStr, "S16_LE", "S24_LE", "S24_3LE", "S32_LE")
-
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        stringResource(R.string.settings_sample_rates),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    resampleSettings.sampleRateMap.entries.forEach { (key, value) ->
-                        val currentLabel = rateOptions.firstOrNull { it.first == value }?.second
-                            ?: stringResource(R.string.audio_hz_value, value)
-                        ResampleDropdownRow(
-                            label = ResampleSettings.localizeSampleRateKey(context, key),
-                            currentDisplay = currentLabel,
-                            options = rateOptions.map { it.second },
-                            onSelectIndex = { idx ->
-                                val newRate = rateOptions[idx].first
-                                saveResample(
-                                    resampleSettings.copy(
-                                        sampleRateMap = resampleSettings.sampleRateMap
-                                            .toMutableMap()
-                                            .apply { put(key, newRate) }
-                                    )
-                                )
-                            }
-                        )
-                    }
-
-                    HairlineDivider(Modifier.padding(vertical = 4.dp))
-
-                    Text(
-                        stringResource(R.string.settings_bit_depths),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    resampleSettings.bitDepthMap.entries.forEach { (key, value) ->
-                        val currentLabel = bitOptions.firstOrNull { it.first == value }?.second
-                            ?: stringResource(R.string.track_info_bits_value, value)
-                        ResampleDropdownRow(
-                            label = ResampleSettings.localizeBitDepthKey(context, key),
-                            currentDisplay = currentLabel,
-                            options = bitOptions.map { it.second },
-                            onSelectIndex = { idx ->
-                                val newBits = bitOptions[idx].first
-                                saveResample(
-                                    resampleSettings.copy(
-                                        bitDepthMap = resampleSettings.bitDepthMap
-                                            .toMutableMap()
-                                            .apply { put(key, newBits) }
-                                    )
-                                )
-                            }
-                        )
-                    }
-
-                    HairlineDivider(Modifier.padding(vertical = 4.dp))
-
-                    Text(
-                        stringResource(R.string.settings_sample_formats),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    resampleSettings.formatMap.entries.forEach { (key, value) ->
-                        val currentDisplay = if (ResampleSettings.isOriginalValue(value)) {
-                            originalStr
-                        } else value
-                        ResampleDropdownRow(
-                            label = key,
-                            currentDisplay = currentDisplay,
-                            options = formatOptions,
-                            onSelectIndex = { idx ->
-                                val chosen = if (idx == 0) "Original" else formatOptions[idx]
-                                saveResample(
-                                    resampleSettings.copy(
-                                        formatMap = resampleSettings.formatMap
-                                            .toMutableMap()
-                                            .apply { put(key, chosen) }
-                                    )
-                                )
-                            }
-                        )
-                    }
-                }
-            }
-
             Spacer(Modifier.height(bottomPadding))
-        }
-    }
-}
-
-@Composable
-private fun ResampleDropdownRow(
-    label: String,
-    currentDisplay: String,
-    options: List<String>,
-    onSelectIndex: (Int) -> Unit
-) {
-    var expanded by remember { mutableStateOf(false) }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { expanded = true }
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            label,
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyMedium
-        )
-
-        Box {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    currentDisplay,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(Modifier.width(4.dp))
-                Icon(
-                    Icons.Default.ArrowDropDown,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-
-            DropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false },
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-            ) {
-                options.forEachIndexed { idx, option ->
-                    DropdownMenuItem(
-                        text = { Text(option) },
-                        trailingIcon = if (option == currentDisplay) {
-                            {
-                                Icon(
-                                    Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        } else null,
-                        onClick = {
-                            expanded = false
-                            onSelectIndex(idx)
-                        }
-                    )
-                }
-            }
         }
     }
 }

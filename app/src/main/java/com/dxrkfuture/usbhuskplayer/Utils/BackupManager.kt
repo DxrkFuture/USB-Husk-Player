@@ -74,7 +74,10 @@ object BackupManager {
     private const val MAX_COVER_ENTRY_BYTES = 16L * 1024L * 1024L
     private const val MAX_TOTAL_EXTRACTED_BYTES = 512L * 1024L * 1024L
 
-    private fun copyZipEntryBounded(
+    internal fun isSafeZipEntryPath(name: String): Boolean =
+        name.isNotBlank() && !name.contains("..") && !name.startsWith("/") && !name.startsWith("\\")
+
+    internal fun copyZipEntryBounded(
         zipIn: ZipInputStream,
         destFile: File,
         buffer: ByteArray,
@@ -412,7 +415,7 @@ object BackupManager {
                     try {
                         if (entry.isDirectory) continue
                         val name = entry.name.replace('\\', '/').trimStart('/')
-                        if (name.contains("..")) {
+                        if (!isSafeZipEntryPath(name)) {
                             return@withContext Result.failure(
                                 SecurityException(AppLanguageManager.getString(context, R.string.backup_err_unsafe_path, name))
                             )

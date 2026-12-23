@@ -88,10 +88,8 @@ class DebugModule private constructor() {
             this.appContext = context.applicationContext
             this.database = AppDatabase.getDatabase(context.applicationContext)
 
-            // Запускаем фоновые задачи
-            startBackgroundTasks()
-
             isInitialized = true
+            startBackgroundTasks()
             Log.d(logTag, "[DEBUG] DebugModule initialized successfully")
 
         } catch (e: Exception) {
@@ -106,7 +104,14 @@ class DebugModule private constructor() {
         settingsJob?.cancel()
         logWriterJob?.cancel()
 
-        observeSettings()
+        settingsJob = scope.launch {
+            refreshDebugState()
+            if (_isDebugEnabled.value) {
+                clearOldLog()
+                val path = getLogFile()?.absolutePath ?: "unknown"
+                Log.d(logTag, "[DEBUG] Debug logging enabled - writing to $path")
+            }
+        }
         setupLogWriter()
     }
 
@@ -141,33 +146,6 @@ class DebugModule private constructor() {
      */
     fun isDebugEnabled(): Boolean {
         return _isDebugEnabled.value
-    }
-
-    private fun observeSettings() {
-        settingsJob = scope.launch {
-            try {
-                while (isActive) {
-                    if (isInitialized) {
-                        val settings = database?.appSettingsDao()?.getSettings()
-                        val debugEnabled = settings?.debug ?: false
-
-                        if (_isDebugEnabled.value != debugEnabled) {
-                            _isDebugEnabled.value = debugEnabled
-
-                            if (debugEnabled) {
-                                clearOldLog()
-                                Log.d(logTag, "[DEBUG] Debug logging enabled - writing to /storage/emulated/0/HuskPlayer-debug.log")
-                            } else {
-                                Log.d(logTag, "[DEBUG] Debug logging disabled")
-                            }
-                        }
-                    }
-                    delay(5000)
-                }
-            } catch (e: Exception) {
-                Log.e(logTag, "[ERROR] Failed to observe settings", e)
-            }
-        }
     }
 
     private fun setupLogWriter() {

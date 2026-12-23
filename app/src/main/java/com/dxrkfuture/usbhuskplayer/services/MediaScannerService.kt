@@ -67,7 +67,7 @@ class MediaScannerService : Service() {
             return START_NOT_STICKY
         }
         if (isRunning) {
-            return START_STICKY
+            scanJob?.cancel()
         }
 
         isRunning = true
@@ -95,7 +95,7 @@ class MediaScannerService : Service() {
         }
 
         // Запускаем сканирование в фоне
-        scanJob = serviceScope.launch {
+        scanJob = serviceScope.launch(start = CoroutineStart.LAZY) {
             try {
                 val folders = folderPath.split("|").filter { it.isNotBlank() }
                 totalFolders = folders.size
@@ -128,7 +128,7 @@ class MediaScannerService : Service() {
                 )
 
                 // Сканируем все папки одним проходом с единым счётчиком прогресса
-                GlobalUtils.scanMusicLibraries(
+                val scannedPaths = GlobalUtils.scanMusicLibraries(
                     musicFolders = folders,
                     onProgress = { current, total, folder ->
                         processedFiles = current
@@ -155,10 +155,7 @@ class MediaScannerService : Service() {
                 )
 
                 // Очистка БД от треков, которых больше нет ни в одной папке
-                val allValidPaths = folders.flatMap { f ->
-                    GlobalUtils.getAudioFiles(f).map { it.path }
-                }
-                GlobalUtils.cleanupOrphanedTracks(allValidPaths)
+                GlobalUtils.cleanupOrphanedTracks(scannedPaths)
                 GlobalUtils.cleanupOrphanedCovers()
 
                 // Обновляем библиотеку плеера после сканирования
@@ -199,12 +196,14 @@ class MediaScannerService : Service() {
                 e.printStackTrace()
                 delay(2000)
             } finally {
-                isRunning = false
-                stopSelf()
+                if (scanJob === coroutineContext[Job]) {
+                    isRunning = false
+                    stopSelf()
+                }
             }
-        }
+        }.also { it.start() }
 
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private suspend fun countTotalFiles(folders: List<String>): Int = withContext(Dispatchers.IO) {
