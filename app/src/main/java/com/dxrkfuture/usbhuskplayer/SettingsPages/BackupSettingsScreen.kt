@@ -241,7 +241,7 @@ fun BackupSettingsScreen(onBack: () -> Unit) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        !PermissionUtils.checkLogWritePermissions(context) -> {
+                        !PermissionUtils.checkExternalBackupWritePermissions(context) -> {
                             Text(
                                 stringResource(R.string.backup_no_permission),
                                 style = MaterialTheme.typography.bodySmall,

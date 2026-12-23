@@ -4,8 +4,10 @@ import com.dxrkfuture.usbhuskplayer.Utils.StreamSourceEntity
 import com.dxrkfuture.usbhuskplayer.streaming.OpenSubsonicClient
 import com.dxrkfuture.usbhuskplayer.streaming.RadioBrowserApi
 import com.dxrkfuture.usbhuskplayer.streaming.RadioStationDto
+import com.dxrkfuture.usbhuskplayer.streaming.StreamPlaybackRegistry
 import com.dxrkfuture.usbhuskplayer.streaming.StreamSourceType
 import com.dxrkfuture.usbhuskplayer.streaming.buildFtpStreamUrl
+import okhttp3.Credentials
 import com.dxrkfuture.usbhuskplayer.streaming.extractSafeHost
 import com.dxrkfuture.usbhuskplayer.streaming.isNetworkStreamUrl
 import com.dxrkfuture.usbhuskplayer.streaming.normalizeFtpHostAndPort
@@ -127,5 +129,72 @@ class StreamingUtilsTest {
         assertEquals("nas.local" to 2121, normalizeFtpHostAndPort("ftp://user@nas.local:2121/music"))
         assertEquals("192.168.1.10" to null, normalizeFtpHostAndPort("192.168.1.10/folder"))
         assertEquals("::1" to 2121, normalizeFtpHostAndPort("[::1]:2121"))
+    }
+
+    @Test
+    fun resolveHttpHeadersFromSources_matchesWebDavHostPortAndLongestBasePath() {
+        val sources = listOf(
+            StreamSourceEntity(
+                type = "WEBDAV",
+                name = "Root",
+                url = "https://nas.local/webdav",
+                username = "rootUser",
+                password = "secret"
+            ),
+            StreamSourceEntity(
+                type = "WEBDAV",
+                name = "HiRes",
+                url = "https://nas.local:443/webdav/hires",
+                username = "hiresUser",
+                password = "pw2"
+            )
+        )
+
+        val headers = StreamPlaybackRegistry.resolveHttpHeadersFromSources(
+            "https://nas.local/webdav/hires/album/track.flac",
+            sources
+        )
+        assertEquals(mapOf("Authorization" to Credentials.basic("hiresUser", "pw2")), headers)
+
+        val wrongHost = StreamPlaybackRegistry.resolveHttpHeadersFromSources(
+            "https://other.local/webdav/hires/track.flac",
+            sources
+        )
+        assertEquals(emptyMap<String, String>(), wrongHost)
+    }
+
+    @Test
+    fun resolveFtpConfigFromSources_matchesHostPortAndExtractsRemotePath() {
+        val sources = listOf(
+            StreamSourceEntity(
+                type = "FTP",
+                name = "NAS",
+                url = "nas.local",
+                port = 2121,
+                username = "music",
+                password = "pw"
+            )
+        )
+
+        val matched = StreamPlaybackRegistry.resolveFtpConfigFromSources(
+            "ftp://nas.local:2121/flac/album/01.flac",
+            sources
+        )
+        assertEquals(
+            StreamPlaybackRegistry.FtpConfig(
+                host = "nas.local",
+                port = 2121,
+                username = "music",
+                password = "pw",
+                remotePath = "/flac/album/01.flac"
+            ),
+            matched
+        )
+
+        val wrongPort = StreamPlaybackRegistry.resolveFtpConfigFromSources(
+            "ftp://nas.local:21/flac/album/01.flac",
+            sources
+        )
+        assertEquals(null, wrongPort)
     }
 }

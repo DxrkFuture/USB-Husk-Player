@@ -2,9 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Разрешение для записи в файлы (необходимо для логов) -->
+    <!-- Разрешение для записи в общее хранилище (Android 10 и ниже с legacy storage) -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="28" /> <!-- Для Android 9 и ниже -->
+        android:maxSdkVersion="29" />
 
     <!-- Разрешение для чтения файлов -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />

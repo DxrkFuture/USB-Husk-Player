@@ -456,6 +456,35 @@ bool AudioOutput::createAAudioStream(int reqRate, int reqCh, aaudio_format_t req
     return true;
 }
 
+void AudioOutput::initAAudioRingAndFade() {
+    int bufMs = (config_.bufferMs > 0) ? std::max(50, std::min(4000, config_.bufferMs)) : 500;
+    const size_t frameBytes = (size_t)aaudioFormat_.bytes_per_sample * (size_t)aaudioFormat_.channels;
+    const uint64_t raw64 = (uint64_t)aaudioFormat_.sample_rate * (uint64_t)frameBytes * (uint64_t)bufMs / 1000ULL;
+    const size_t raw = (size_t)std::min<uint64_t>(raw64, 64ULL * 1024ULL * 1024ULL);
+    const size_t block = frameBytes * 256;
+    const size_t ringSz = ((raw + block - 1) / block) * block;
+    {
+        std::lock_guard<std::mutex> lock(aaudioRingMutex_);
+        aaudioRingBuf_ = std::make_unique<AudioRingBuffer>(ringSz);
+    }
+
+    aaudioMuted_.store(false, std::memory_order_relaxed);
+    aaudioFlushPending_.store(false, std::memory_order_relaxed);
+    aaudioSeekInterrupt_.store(false, std::memory_order_relaxed);
+    aaudioDisconnected_.store(false, std::memory_order_relaxed);
+    aaudioAudible_.store(false, std::memory_order_relaxed);
+
+    int fadeSamples = std::max(1024, aaudioFormat_.sample_rate / 30);
+    aaudioFadeInRemaining_.store(fadeSamples, std::memory_order_relaxed);
+    aaudioFadeInTotal_.store(fadeSamples, std::memory_order_relaxed);
+    aaudioFadeOutRemaining_.store(0, std::memory_order_relaxed);
+    aaudioFadeOutTotal_.store(0, std::memory_order_relaxed);
+
+    int prebufMs = (config_.prebufferMs > 0) ? std::max(20, std::min(1500, config_.prebufferMs)) : 20;
+    const uint64_t pre64 = (uint64_t)aaudioFormat_.sample_rate * (uint64_t)frameBytes * (uint64_t)prebufMs / 1000ULL;
+    aaudioPrebufferBytes_.store((size_t)std::min<uint64_t>(pre64, 16ULL * 1024ULL * 1024ULL), std::memory_order_relaxed);
+}
+
 bool AudioOutput::openAAudio() {
     int reqCh = (config_.channels > 0) ? std::min(config_.channels, 2) : 2;
 
@@ -477,29 +506,8 @@ bool AudioOutput::openAAudio() {
         return false;
     }
 
-    int bufMs = (config_.bufferMs > 0) ? std::max(50, std::min(4000, config_.bufferMs)) : 500;
-    const size_t frameBytes = (size_t)aaudioFormat_.bytes_per_sample * (size_t)aaudioFormat_.channels;
-    const size_t raw = (size_t)aaudioFormat_.sample_rate * frameBytes * (size_t)bufMs / 1000;
-    const size_t block = frameBytes * 256;
-    const size_t ringSz = ((raw + block - 1) / block) * block;
-    aaudioRingBuf_ = std::make_unique<AudioRingBuffer>(ringSz);
-
-    aaudioMuted_.store(false, std::memory_order_relaxed);
-    aaudioFlushPending_.store(false, std::memory_order_relaxed);
-    aaudioSeekInterrupt_.store(false, std::memory_order_relaxed);
-    aaudioDisconnected_.store(false, std::memory_order_relaxed);
-    aaudioAudible_.store(false, std::memory_order_relaxed);
-
-    int fadeSamples = std::max(1024, aaudioFormat_.sample_rate / 30);
-    aaudioFadeInRemaining_.store(fadeSamples, std::memory_order_relaxed);
-    aaudioFadeInTotal_.store(fadeSamples, std::memory_order_relaxed);
-    aaudioFadeOutRemaining_.store(0, std::memory_order_relaxed);
-    aaudioFadeOutTotal_.store(0, std::memory_order_relaxed);
-
-    int prebufMs = (config_.prebufferMs > 0) ? std::max(20, std::min(1500, config_.prebufferMs)) : 20;
-    aaudioPrebufferBytes_.store(
-            (size_t)aaudioFormat_.sample_rate * frameBytes * (size_t)prebufMs / 1000,
-            std::memory_order_relaxed);
+    initAAudioRingAndFade();
+    aaudioFormatChanged_.store(false, std::memory_order_relaxed);
 
     aaudioRunning_.store(true, std::memory_order_release);
     aaudio_result_t sr = AAudioStream_requestStart(aaudioStream_);
@@ -509,9 +517,9 @@ bool AudioOutput::openAAudio() {
         return false;
     }
 
-    LOGI("AAudio stream started: %d Hz, %dch, %s, ring=%zu bytes",
+    LOGI("AAudio stream started: %d Hz, %dch, %s",
          aaudioFormat_.sample_rate, aaudioFormat_.channels,
-         aaudioFormat_.name.c_str(), ringSz);
+         aaudioFormat_.name.c_str());
     return true;
 }
 
@@ -519,7 +527,8 @@ bool AudioOutput::reopenAAudioOnRouteChange() {
     LOGI("AAudio route changed — attempting seamless stream reopen");
     int savedRate = aaudioFormat_.sample_rate;
     int savedCh   = aaudioFormat_.channels;
-    aaudio_format_t savedFmt = (aaudioFormat_.format_type == UsbAudioFormatType::PCM_F32)
+    UsbAudioFormatType savedType = aaudioFormat_.format_type;
+    aaudio_format_t savedFmt = (savedType == UsbAudioFormatType::PCM_F32)
                                ? AAUDIO_FORMAT_PCM_FLOAT
                                : AAUDIO_FORMAT_PCM_I16;
 
@@ -534,11 +543,13 @@ bool AudioOutput::reopenAAudioOnRouteChange() {
         return false;
     }
 
-    if (aaudioFormat_.sample_rate != savedRate || aaudioFormat_.channels != savedCh) {
-        LOGW("AAudio new route changed rate/ch (%d/%d -> %d/%d)",
+    if (aaudioFormat_.sample_rate != savedRate ||
+        aaudioFormat_.channels != savedCh ||
+        aaudioFormat_.format_type != savedType) {
+        LOGI("AAudio new route changed format (%d Hz/%dch -> %d Hz/%dch) — reinitializing ring",
              savedRate, savedCh, aaudioFormat_.sample_rate, aaudioFormat_.channels);
-        closeAAudio();
-        return false;
+        initAAudioRingAndFade();
+        aaudioFormatChanged_.store(true, std::memory_order_release);
     }
 
     aaudioRunning_.store(true, std::memory_order_release);
@@ -572,6 +583,7 @@ void AudioOutput::closeAAudio() {
     aaudioMuted_.store(false, std::memory_order_relaxed);
     aaudioSeekInterrupt_.store(false, std::memory_order_relaxed);
     aaudioFlushPending_.store(false, std::memory_order_relaxed);
+    aaudioFormatChanged_.store(false, std::memory_order_relaxed);
 }
 
 void AudioOutput::muteAAudio() {
@@ -647,6 +659,9 @@ ssize_t AudioOutput::writeAAudio(const uint8_t* data, size_t size) {
         if (aaudioDisconnected_.load(std::memory_order_acquire)) {
             if (!reopenAAudioOnRouteChange()) {
                 return -1;
+            }
+            if (aaudioFormatChanged_.load(std::memory_order_acquire)) {
+                return (ssize_t)size;
             }
         }
         if (!aaudioRunning_.load(std::memory_order_acquire)) {

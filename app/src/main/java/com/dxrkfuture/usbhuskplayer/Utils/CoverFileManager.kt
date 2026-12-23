@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 
 object CoverFileManager {
 
@@ -96,10 +97,19 @@ object CoverFileManager {
         }
     }
 
-    // Генерация уникального имени файла на основе пути аудиофайла
+    private fun sha256Prefix(audioPath: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(audioPath.toByteArray(Charsets.UTF_8))
+        return buildString(32) {
+            for (i in 0 until 16) {
+                append("%02x".format(digest[i]))
+            }
+        }
+    }
+
+    // Генерация уникального имени файла на основе SHA-256 пути аудиофайла
     private fun generateCoverFileName(audioPath: String, mimeType: String? = null): String {
-        // Используем хэш пути аудиофайла для уникальности
-        val hash = audioPath.hashCode().toString(16)
+        val hash = sha256Prefix(audioPath)
         val extension = when {
             mimeType?.contains("jpeg") == true || mimeType?.contains("jpg") == true -> ".jpg"
             mimeType?.contains("png") == true -> ".png"
@@ -178,14 +188,24 @@ object CoverFileManager {
                 }
             }
 
-            // Генерируем имя файла
+            // Генерируем имя файла и пишем атомарно через временный файл
             val fileName = generateCoverFileName(audioPath, mimeType)
             val coversDir = getCoversDir(context)
             val coverFile = File(coversDir, fileName)
+            val tmpFile = File(coversDir, "$fileName.${Thread.currentThread().id}.tmp")
 
-            // Сохраняем в файл
-            FileOutputStream(coverFile).use { fos ->
-                fos.write(compressedBytes)
+            try {
+                FileOutputStream(tmpFile).use { fos ->
+                    fos.write(compressedBytes)
+                }
+                if (coverFile.exists()) coverFile.delete()
+                if (!tmpFile.renameTo(coverFile)) {
+                    tmpFile.copyTo(coverFile, overwrite = true)
+                    tmpFile.delete()
+                }
+            } catch (e: Exception) {
+                tmpFile.delete()
+                throw e
             }
 
             logDebug("Saved compressed cover: ${coverFile.absolutePath}, size: ${compressedBytes.size} bytes, original: ${imageBytes.size} bytes")
@@ -201,11 +221,14 @@ object CoverFileManager {
     fun getCoverPath(context: Context, audioPath: String): String? {
         return try {
             val coversDir = getCoversDir(context)
-            val hash = audioPath.hashCode().toString(16)
+            val sha = sha256Prefix(audioPath)
+            val legacyHash = audioPath.hashCode().toString(16)
             val exts = arrayOf(".jpg", ".png", ".webp", ".gif", ".bmp")
-            for (ext in exts) {
-                val f = File(coversDir, "$hash$ext")
-                if (f.exists()) return f.absolutePath
+            for (prefix in arrayOf(sha, legacyHash)) {
+                for (ext in exts) {
+                    val f = File(coversDir, "$prefix$ext")
+                    if (f.exists()) return f.absolutePath
+                }
             }
             null
         } catch (e: Exception) {
@@ -288,8 +311,13 @@ object CoverFileManager {
             val coversDir = getCoversDir(context)
             val files = coversDir.listFiles() ?: return@withContext 0
 
-            // Создаем Set хэшей валидных аудиофайлов
-            val validHashes = validAudioPaths.map { it.hashCode().toString(16) }.toSet()
+            // Создаем Set SHA-256 и legacy-хэшей валидных аудиофайлов
+            val validHashes = buildSet(validAudioPaths.size * 2) {
+                for (path in validAudioPaths) {
+                    add(sha256Prefix(path))
+                    add(path.hashCode().toString(16))
+                }
+            }
 
             var deletedCount = 0
             for (file in files) {

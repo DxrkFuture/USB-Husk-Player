@@ -233,12 +233,13 @@ internal fun SignalPathDialog(
 ) {
     val context = LocalContext.current
     val dspState by com.dxrkfuture.usbhuskplayer.Utils.DspManager.state.collectAsState()
+    val chainState by com.dxrkfuture.usbhuskplayer.Utils.DspChainManager.chainState.collectAsState()
 
     var deviceLabel by remember { mutableStateOf(deviceId.ifBlank { "—" }) }
     var bufferSize by remember { mutableStateOf("1000") }
     var pipe by remember { mutableStateOf<Map<String, Any>?>(null) }
 
-    LaunchedEffect(track?.path, isPlaying, dspState) {
+    LaunchedEffect(track?.path, isPlaying, dspState, chainState) {
         withContext(Dispatchers.IO) {
             val settings = AppDatabase.getDatabase(context).appSettingsDao().getSettings()
             deviceLabel = settings?.deviceId?.ifBlank { null } ?: deviceId.ifBlank { "—" }
@@ -312,10 +313,15 @@ internal fun SignalPathDialog(
     val limiterThresholdDb = ((pipe?.get("limiterThresholdDbX10") as? Number)?.toInt()
         ?: (dspState.settings.limiterThresholdDb * 10).toInt()) / 10f
 
+    val chainActive = if (pipe?.containsKey("chainActive") == true) {
+        ((pipe?.get("chainActive") as? Number)?.toInt() ?: 0) == 1
+    } else true
+    val chainSummary = (pipe?.get("chainSummary") as? String)?.trim().orEmpty()
+
     val dspBypass = if (pipe?.containsKey("dspBypass") == true) {
         ((pipe?.get("dspBypass") as? Number)?.toInt() ?: 1) == 1
     } else {
-        !dspState.isAnyProcessingActive && volumePct == 100
+        (!chainState.masterEnabled || chainState.nodes.none { it.enabled }) && volumePct == 100
     }
 
     val isSystemAudio = dacName.contains("Android Audio", ignoreCase = true) ||
@@ -352,29 +358,33 @@ internal fun SignalPathDialog(
 
     val dspLines = buildList {
         if (volumePct != 100) add(stringResource(R.string.signal_path_dsp_volume, volumePct))
-        if (kotlin.math.abs(preampDb) > 0.05f) {
-            add(stringResource(R.string.signal_path_dsp_preamp, preampDb))
-        }
-        if (eqEnabled) {
-            add(stringResource(R.string.signal_path_dsp_eq, eqProfileName, eqBandCount))
-        }
-        if (crossfeedEnabled) add(stringResource(R.string.signal_path_dsp_crossfeed, crossfeedPct))
-        if (monoEnabled) {
-            add(stringResource(R.string.signal_path_dsp_mono))
-        } else if (stereoWidthPct != 100) {
-            add(stringResource(R.string.signal_path_dsp_stereo_width, stereoWidthPct))
-        }
-        if (balancePct != 0) {
-            add(
-                stringResource(
-                    R.string.signal_path_dsp_balance,
-                    if (balancePct > 0) "R+$balancePct" else "L$balancePct"
+        if (chainActive) {
+            if (chainSummary.isNotBlank()) add(chainSummary)
+        } else {
+            if (kotlin.math.abs(preampDb) > 0.05f) {
+                add(stringResource(R.string.signal_path_dsp_preamp, preampDb))
+            }
+            if (eqEnabled) {
+                add(stringResource(R.string.signal_path_dsp_eq, eqProfileName, eqBandCount))
+            }
+            if (crossfeedEnabled) add(stringResource(R.string.signal_path_dsp_crossfeed, crossfeedPct))
+            if (monoEnabled) {
+                add(stringResource(R.string.signal_path_dsp_mono))
+            } else if (stereoWidthPct != 100) {
+                add(stringResource(R.string.signal_path_dsp_stereo_width, stereoWidthPct))
+            }
+            if (balancePct != 0) {
+                add(
+                    stringResource(
+                        R.string.signal_path_dsp_balance,
+                        if (balancePct > 0) "R+$balancePct" else "L$balancePct"
+                    )
                 )
-            )
-        }
-        if (reverbEnabled) add(stringResource(R.string.signal_path_dsp_reverb, reverbWetPct))
-        if (limiterEnabled) {
-            add(stringResource(R.string.signal_path_dsp_limiter, limiterThresholdDb))
+            }
+            if (reverbEnabled) add(stringResource(R.string.signal_path_dsp_reverb, reverbWetPct))
+            if (limiterEnabled) {
+                add(stringResource(R.string.signal_path_dsp_limiter, limiterThresholdDb))
+            }
         }
     }
 

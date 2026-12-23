@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Environment
 import androidx.annotation.Keep
 import androidx.room.InvalidationTracker
+import androidx.room.withTransaction
 import com.dxrkfuture.usbhuskplayer.R
 import com.dxrkfuture.usbhuskplayer.Services.MediaScannerService
 import com.google.gson.Gson
@@ -255,7 +256,7 @@ object BackupManager {
 
     private suspend fun syncFolderBackupLocked(context: Context): Boolean {
         if (isSuppressingAutoBackup) return false
-        if (!PermissionUtils.checkLogWritePermissions(context)) return false
+        if (!PermissionUtils.checkExternalBackupWritePermissions(context)) return false
         return try {
             val payload = collectPayload(context)
             // Не затираем существующий бэкап пустыми данными до завершения первоначальной настройки
@@ -548,60 +549,62 @@ object BackupManager {
                 entity.copy(coverPath = resolvedCover)
             }
 
-            // 3. Перезаписываем только восстанавливаемые таблицы БД (не затирая stream_sources и autoeq_index)
+            // 3. Перезаписываем только восстанавливаемые таблицы БД в одной транзакции
             val db = AppDatabase.getDatabase(appCtx)
-            db.backupDao().clearRestorableTables()
+            db.withTransaction {
+                db.backupDao().clearRestorableTables()
 
-            val effectiveSettings = payload.appSettings ?: AppSettings(
-                id = 0,
-                deviceId = GlobalUtils.SYSTEM_AUDIO_DEVICE_ID,
-                musicFolder = payload.musicFolders.firstOrNull()?.path ?: "",
-                lastPlayedFile = "",
-                debug = false
-            )
-            db.appSettingsDao().saveSettings(effectiveSettings)
+                val effectiveSettings = payload.appSettings ?: AppSettings(
+                    id = 0,
+                    deviceId = GlobalUtils.SYSTEM_AUDIO_DEVICE_ID,
+                    musicFolder = payload.musicFolders.firstOrNull()?.path ?: "",
+                    lastPlayedFile = "",
+                    debug = false
+                )
+                db.appSettingsDao().saveSettings(effectiveSettings)
 
-            if (payload.musicFolders.isNotEmpty()) {
-                db.musicFolderDao().insertAll(payload.musicFolders)
-            }
-            if (remappedTracks.isNotEmpty()) {
-                remappedTracks.chunked(500).forEach { chunk ->
-                    db.audioMetadataDao().insertAll(chunk)
+                if (payload.musicFolders.isNotEmpty()) {
+                    db.musicFolderDao().insertAll(payload.musicFolders)
                 }
-            }
-            payload.libraryState?.let { db.libraryStateDao().saveState(it) }
-            payload.playbackState?.let { db.playbackStateDao().saveState(it) }
-            if (payload.settings.isNotEmpty()) {
-                db.SettingsDao().insertAll(payload.settings)
-            }
-            payload.resampleSettings?.let { db.resampleSettingsDao().saveSettings(it) }
-            if (payload.searchHistory.isNotEmpty()) {
-                db.searchHistoryDao().insertAll(payload.searchHistory)
-            }
-            if (payload.favoriteTracks.isNotEmpty()) {
-                db.favoriteTrackDao().insertAll(payload.favoriteTracks)
-            }
-            if (payload.playlists.isNotEmpty()) {
-                db.playlistDao().insertPlaylists(payload.playlists)
-                val validPlaylistIds = payload.playlists.map { it.id }.toSet()
-                val validPlaylistTracks = payload.playlistTracks.filter { it.playlistId in validPlaylistIds }
-                if (validPlaylistTracks.isNotEmpty()) {
-                    db.playlistDao().insertPlaylistTracks(validPlaylistTracks)
+                if (remappedTracks.isNotEmpty()) {
+                    remappedTracks.chunked(500).forEach { chunk ->
+                        db.audioMetadataDao().insertAll(chunk)
+                    }
                 }
-            }
-            if (payload.eqProfiles.isNotEmpty()) {
-                db.eqProfileDao().insertAll(payload.eqProfiles)
-            }
-            payload.dspSettings?.let { db.dspSettingsDao().save(it) }
-            if (payload.routeDspChains.isNotEmpty()) {
-                db.dspChainDao().insertRouteChains(payload.routeDspChains)
-            }
-            if (payload.dspChainPresets.isNotEmpty()) {
-                db.dspChainDao().insertPresets(payload.dspChainPresets)
-            }
-            if (payload.autoEqCache.isNotEmpty()) {
-                payload.autoEqCache.chunked(200).forEach { chunk ->
-                    db.autoEqDao().insertCacheAll(chunk)
+                payload.libraryState?.let { db.libraryStateDao().saveState(it) }
+                payload.playbackState?.let { db.playbackStateDao().saveState(it) }
+                if (payload.settings.isNotEmpty()) {
+                    db.SettingsDao().insertAll(payload.settings)
+                }
+                payload.resampleSettings?.let { db.resampleSettingsDao().saveSettings(it) }
+                if (payload.searchHistory.isNotEmpty()) {
+                    db.searchHistoryDao().insertAll(payload.searchHistory)
+                }
+                if (payload.favoriteTracks.isNotEmpty()) {
+                    db.favoriteTrackDao().insertAll(payload.favoriteTracks)
+                }
+                if (payload.playlists.isNotEmpty()) {
+                    db.playlistDao().insertPlaylists(payload.playlists)
+                    val validPlaylistIds = payload.playlists.map { it.id }.toSet()
+                    val validPlaylistTracks = payload.playlistTracks.filter { it.playlistId in validPlaylistIds }
+                    if (validPlaylistTracks.isNotEmpty()) {
+                        db.playlistDao().insertPlaylistTracks(validPlaylistTracks)
+                    }
+                }
+                if (payload.eqProfiles.isNotEmpty()) {
+                    db.eqProfileDao().insertAll(payload.eqProfiles)
+                }
+                payload.dspSettings?.let { db.dspSettingsDao().save(it) }
+                if (payload.routeDspChains.isNotEmpty()) {
+                    db.dspChainDao().insertRouteChains(payload.routeDspChains)
+                }
+                if (payload.dspChainPresets.isNotEmpty()) {
+                    db.dspChainDao().insertPresets(payload.dspChainPresets)
+                }
+                if (payload.autoEqCache.isNotEmpty()) {
+                    payload.autoEqCache.chunked(200).forEach { chunk ->
+                        db.autoEqDao().insertCacheAll(chunk)
+                    }
                 }
             }
 

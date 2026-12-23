@@ -205,6 +205,25 @@ static char g_pipe_file_fmt[32]  = {};
 static char g_pipe_dac_fmt[64]   = {};
 static char g_pipe_dac_name[96]  = {};
 
+static void update_pipe_dac_snapshot(const UsbAudioFormat* actualFmt,
+                                     AVSampleFormat dacFmt, int dacCh, bool swrActive) {
+    if (!actualFmt) return;
+    std::lock_guard<std::mutex> pl(g_pipe_mutex);
+    g_pipe_dac_rate = actualFmt->sample_rate;
+    g_pipe_dac_bits = actualFmt->bit_depth;
+    g_pipe_dac_channels = dacCh;
+    g_pipe_swr_active = swrActive;
+    const char* dn = av_get_sample_fmt_name(dacFmt);
+    if (dn) {
+        strncpy(g_pipe_dac_fmt, dn, sizeof(g_pipe_dac_fmt) - 1);
+        g_pipe_dac_fmt[sizeof(g_pipe_dac_fmt) - 1] = '\0';
+    } else {
+        g_pipe_dac_fmt[0] = '\0';
+    }
+    strncpy(g_pipe_dac_name, actualFmt->name.c_str(), sizeof(g_pipe_dac_name) - 1);
+    g_pipe_dac_name[sizeof(g_pipe_dac_name) - 1] = '\0';
+}
+
 // FD «ожидающего» USB-устройства. Atomic, потому что nativeSetPendingUsbFd()
 // вызывается с Java-потока, а читается в nativeInit() под g_native_mutex.
 static std::atomic<int> g_pendingUsbFd{-1};
@@ -533,22 +552,7 @@ Java_com_dxrkfuture_usbhuskplayer_Utils_NativeAudioPlayer_nativeInit(
                 LOGI("Bit-perfect path: file matches DAC (%d Hz)", dacRate);
             }
 
-            {
-                std::lock_guard<std::mutex> pl(g_pipe_mutex);
-                g_pipe_dac_rate = dacRate;
-                g_pipe_dac_bits = actualFmt->bit_depth;
-                g_pipe_dac_channels = dacCh;
-                g_pipe_swr_active = swrActive;
-                const char* dn = av_get_sample_fmt_name(dacFmt);
-                if (dn) {
-                    strncpy(g_pipe_dac_fmt, dn, sizeof(g_pipe_dac_fmt) - 1);
-                    g_pipe_dac_fmt[sizeof(g_pipe_dac_fmt) - 1] = '\0';
-                } else {
-                    g_pipe_dac_fmt[0] = '\0';
-                }
-                strncpy(g_pipe_dac_name, actualFmt->name.c_str(), sizeof(g_pipe_dac_name) - 1);
-                g_pipe_dac_name[sizeof(g_pipe_dac_name) - 1] = '\0';
-            }
+            update_pipe_dac_snapshot(actualFmt, dacFmt, dacCh, swrActive);
         }
     }
 
@@ -666,6 +670,36 @@ Java_com_dxrkfuture_usbhuskplayer_Utils_NativeAudioPlayer_nativeDecodeAndPlay(
     ssize_t written = output->write(filteredBuffer.data(), filteredBuffer.size());
     if (written < 0) {
         return -4;
+    }
+
+    if (output->consumeFormatChanged()) {
+        const UsbAudioFormat* actualFmt = output->getActualFormat();
+        if (actualFmt && actualFmt->sample_rate > 0) {
+            auto info = decoder->getStreamInfo();
+            int dacRate = actualFmt->sample_rate;
+            int dacCh   = (actualFmt->channels > 0) ? actualFmt->channels : info.channels;
+            AVSampleFormat dacFmt = (actualFmt->format_type == UsbAudioFormatType::PCM_F32)
+                                    ? AV_SAMPLE_FMT_FLT : AV_SAMPLE_FMT_S16;
+            RawSampleFormat rawFmt = (dacFmt == AV_SAMPLE_FMT_FLT)
+                                     ? RawSampleFormat::F32 : RawSampleFormat::S16_LE;
+            g_need_s24_3le_pack.store(false, std::memory_order_release);
+
+            bool swrActive = (dacRate != info.sampleRate) ||
+                             (dacFmt  != info.format)     ||
+                             (dacCh   != info.channels)   ||
+                             av_sample_fmt_is_planar(info.format);
+            {
+                std::lock_guard<std::mutex> decLock(g_decoder_op_mutex);
+                if (!decoder->setOutputFormat(dacRate, dacCh, dacFmt)) {
+                    swrActive = false;
+                }
+            }
+            if (filter) {
+                filter->setRawFormat(rawFmt);
+                filter->init(dacRate, dacCh, dacFmt);
+            }
+            update_pipe_dac_snapshot(actualFmt, dacFmt, dacCh, swrActive);
+        }
     }
 
     return 0;

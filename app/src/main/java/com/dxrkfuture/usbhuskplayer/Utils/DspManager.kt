@@ -157,6 +157,13 @@ object DspManager {
         pushAllToNative(next)
         scope.launch {
             AppDatabase.getDatabase(context).dspSettingsDao().save(updatedSettings)
+            DspChainManager.syncEqFromAutoEq(
+                context = context,
+                eqEnabled = updatedSettings.eqEnabled,
+                profileName = next.activeProfile?.name ?: "Manual EQ",
+                bands = next.activeBands,
+                profileId = next.activeProfile?.id
+            )
         }
     }
 
@@ -172,8 +179,9 @@ object DspManager {
             eqEnabled = enableEq,
             preampDb = preampDb ?: cur.settings.preampDb
         )
+        val resolvedName = profileName ?: cur.activeProfile?.name ?: "Manual EQ"
         val updatedProfile = cur.activeProfile?.copy(
-            name = profileName ?: cur.activeProfile.name,
+            name = resolvedName,
             preampDb = preampDb ?: cur.activeProfile.preampDb,
             bandsJson = bandsToJson(bands)
         )
@@ -186,6 +194,14 @@ object DspManager {
         pushAllToNative(next)
         scope.launch {
             AppDatabase.getDatabase(context).dspSettingsDao().save(updatedSettings)
+            DspChainManager.syncEqFromAutoEq(
+                context = context,
+                eqEnabled = enableEq,
+                profileName = resolvedName,
+                bands = bands,
+                profileId = -1L,
+                preampDb = preampDb
+            )
         }
     }
 
@@ -231,6 +247,14 @@ object DspManager {
         )
         _state.value = next
         pushAllToNative(next)
+        DspChainManager.syncEqFromAutoEq(
+            context = context,
+            eqEnabled = true,
+            profileName = saved.name,
+            bands = bands,
+            profileId = saved.id,
+            preampDb = preampDb
+        )
         saved
     }
 
@@ -251,6 +275,14 @@ object DspManager {
         )
         _state.value = next
         pushAllToNative(next)
+        DspChainManager.syncEqFromAutoEq(
+            context = context,
+            eqEnabled = true,
+            profileName = profile.name,
+            bands = bands,
+            profileId = profile.id,
+            preampDb = profile.preampDb
+        )
     }
 
     suspend fun deleteProfile(context: Context, profileId: Long) = withContext(Dispatchers.IO) {
@@ -273,5 +305,6 @@ object DspManager {
         )
         _state.value = next
         pushAllToNative(next)
+        DspChainManager.clearDeletedProfileFromChains(context, profileId)
     }
 }

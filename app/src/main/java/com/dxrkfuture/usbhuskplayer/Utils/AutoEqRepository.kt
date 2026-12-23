@@ -1,6 +1,7 @@
 package com.dxrkfuture.usbhuskplayer.Utils
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.dxrkfuture.usbhuskplayer.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -79,7 +80,8 @@ object AutoEqRepository {
         context: Context,
         forceRefresh: Boolean = false
     ): Int = withContext(Dispatchers.IO) {
-        val dao = AppDatabase.getDatabase(context).autoEqDao()
+        val db = AppDatabase.getDatabase(context)
+        val dao = db.autoEqDao()
         val existingCount = dao.countIndex()
         if (existingCount > 0 && !forceRefresh) {
             return@withContext existingCount
@@ -112,9 +114,11 @@ object AutoEqRepository {
             )
         }
 
-        dao.clearIndex()
-        parsed.chunked(500).forEach { chunk ->
-            dao.insertIndexAll(chunk)
+        db.withTransaction {
+            dao.clearIndex()
+            parsed.chunked(500).forEach { chunk ->
+                dao.insertIndexAll(chunk)
+            }
         }
         parsed.size
     }
@@ -127,7 +131,8 @@ object AutoEqRepository {
 
     suspend fun searchHeadphones(context: Context, query: String): List<AutoEqEntryEntity> =
         withContext(Dispatchers.IO) {
-            val dao = AppDatabase.getDatabase(context).autoEqDao()
+            val db = AppDatabase.getDatabase(context)
+        val dao = db.autoEqDao()
             if (query.isBlank()) dao.getTopIndex(80)
             else dao.searchIndex(query.trim(), 80)
         }
@@ -136,7 +141,8 @@ object AutoEqRepository {
         context: Context,
         entry: AutoEqEntryEntity
     ): HeadphoneMeasurement = withContext(Dispatchers.IO) {
-        val dao = AppDatabase.getDatabase(context).autoEqDao()
+        val db = AppDatabase.getDatabase(context)
+        val dao = db.autoEqDao()
         val cached = dao.getCached(entry.path)
 
         val csvText: String

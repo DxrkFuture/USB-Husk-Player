@@ -131,6 +131,7 @@ object GlobalUtils {
     fun initDatabase(context: Context) {
         appContext = context.applicationContext
         database = AppDatabase.getDatabase(context.applicationContext)
+        com.dxrkfuture.usbhuskplayer.streaming.StreamPlaybackRegistry.init(appContext)
     }
 
     suspend fun loadSavedSettings() = withContext(Dispatchers.IO) {

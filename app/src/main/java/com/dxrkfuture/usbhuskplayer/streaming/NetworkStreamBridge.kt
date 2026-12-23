@@ -56,7 +56,9 @@ object NetworkStreamBridge {
         @Volatile private var stationFallbackName: String = ""
 
         fun open(startOffset: Long = 0L): Boolean {
-            closeCurrentResources()
+            if (startOffset == 0L) {
+                closeCurrentResources()
+            }
             if (aborted.get()) return false
 
             val reqBuilder = Request.Builder()
@@ -69,8 +71,21 @@ object NetworkStreamBridge {
             }
 
             val call = StreamHttpClients.streamClient.newCall(reqBuilder.build())
-            currentCall = call
+            if (startOffset == 0L) {
+                currentCall = call
+            }
             val resp = call.execute()
+
+            if (startOffset > 0L) {
+                if (resp.code != 206 || resp.body == null) {
+                    if (resp.code == 200) isSeekable = false
+                    resp.close()
+                    Log.w(TAG, "HTTP seek rejected (${resp.code}) for ${redactUrlForLog(url)}")
+                    return false
+                }
+                closeCurrentResources()
+                currentCall = call
+            }
             response = resp
 
             if (!resp.isSuccessful && resp.code != 206) {
@@ -114,13 +129,8 @@ object NetworkStreamBridge {
             if (startOffset == 0L) {
                 contentLength = if (icyMetaInt > 0 || respLen <= 0L) -1L else respLen
                 val acceptRanges = resp.header("Accept-Ranges")?.contains("bytes", ignoreCase = true) == true
-                isSeekable = !isLiveIcy && contentLength > 0L && (acceptRanges || headers.isNotEmpty() || url.contains("/rest/stream"))
+                isSeekable = !isLiveIcy && contentLength > 0L && (acceptRanges || url.contains("/rest/stream"))
                 actualStartPos = 0L
-            } else if (resp.code == 200) {
-                // Server ignored Range header and sent from offset 0 — mark non-seekable and fail seek cleanly
-                isSeekable = false
-                closeCurrentResources()
-                return false
             } else {
                 actualStartPos = startOffset
             }
@@ -437,12 +447,15 @@ object NetworkStreamBridge {
         return try {
             val handle = nextHandle.getAndIncrement()
             val stream: ActiveStream = if (url.startsWith("ftp://", ignoreCase = true)) {
-                val cfg = StreamPlaybackRegistry.getFtpConfig(url) ?: parseFtpConfigFromUrl(url)
+                val cfg = StreamPlaybackRegistry.getFtpConfig(url)
+                    ?: StreamPlaybackRegistry.resolveFtpConfig(url)
+                    ?: parseFtpConfigFromUrl(url)
                 val ftpStream = FtpActiveStream(url, cfg)
                 if (!ftpStream.open(0L)) return -1L
                 ftpStream
             } else {
                 val headers = StreamPlaybackRegistry.getHttpHeaders(url)
+                    .ifEmpty { StreamPlaybackRegistry.resolveHttpHeaders(url) }
                 val httpStream = HttpActiveStream(url, headers)
                 if (!httpStream.open(0L)) return -1L
                 httpStream

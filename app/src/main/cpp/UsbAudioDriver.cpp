@@ -1165,7 +1165,8 @@ bool UsbAudioEnhancedDriver::setup_transfers() {
         const int bps = (current_format_.bytes_per_sample > 0) ? current_format_.bytes_per_sample : 2;
         const int ch  = (current_format_.channels > 0) ? current_format_.channels : 2;
         const size_t dev_frame = (size_t)bps * (size_t)ch;
-        const size_t raw = (size_t)sr * dev_frame * (size_t)buffer_ms_ / 1000;
+        const uint64_t raw64 = (uint64_t)sr * (uint64_t)dev_frame * (uint64_t)buffer_ms_ / 1000ULL;
+        const size_t raw = (size_t)std::min<uint64_t>(raw64, 64ULL * 1024ULL * 1024ULL);
         // Кратность размеру фрейма: иначе S24_3LE (2ch = 6 байт) сдвигается
         // на границе кольца → перепутанные L/R или белый шум.
         const size_t block = dev_frame * 512;

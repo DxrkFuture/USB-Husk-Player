@@ -326,9 +326,10 @@ private:
             return;
         }
         const int ch = std::max(1, current_format_.channels);
-        size_t threshold = (size_t)current_format_.sample_rate * (size_t)ch
-                           * (size_t)std::max(1, current_format_.bytes_per_sample)
-                           * (size_t)prebuffer_ms / 1000;
+        const uint64_t thr64 = (uint64_t)current_format_.sample_rate * (uint64_t)ch
+                               * (uint64_t)std::max(1, current_format_.bytes_per_sample)
+                               * (uint64_t)prebuffer_ms / 1000ULL;
+        const size_t threshold = (size_t)std::min<uint64_t>(thr64, 16ULL * 1024ULL * 1024ULL);
         prebuffer_threshold_bytes_.store(threshold, std::memory_order_relaxed);
     }
 

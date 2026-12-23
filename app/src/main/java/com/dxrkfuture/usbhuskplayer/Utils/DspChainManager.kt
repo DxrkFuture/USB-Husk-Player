@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
 
@@ -85,6 +87,7 @@ object DspChainManager {
 
     @Volatile private var initialized = false
     @Volatile private var openedEffectSessionId = 0
+    private val syncMutex = Mutex()
 
     // ── Создание узла с разумными дефолтами ──────────────────────────────────
 
@@ -560,16 +563,146 @@ object DspChainManager {
         _presets.value = dao.getAllPresets()
     }
 
+    // ── Синхронизация из AutoEqScreen ────────────────────────────────────────
+
+    suspend fun syncEqFromAutoEq(
+        context: Context,
+        eqEnabled: Boolean,
+        profileName: String,
+        bands: List<EqBandDto>,
+        profileId: Long? = null,
+        preampDb: Float? = null
+    ) = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            ensureSeeded(context)
+            val route = _activeRoute.value
+            val curState = if (_selectedRoute.value == route) {
+                _chainState.value
+            } else {
+                val entity = loadOrCreateRouteEntity(context, route)
+                RouteChainState(
+                    route = route,
+                    masterEnabled = entity.masterEnabled,
+                    activePresetId = entity.activePresetId,
+                    nodes = jsonToNodes(entity.nodesJson)
+                )
+            }
+
+            val existingIdx = curState.nodes.indexOfFirst { it.type == DspNodeTypeId.PARAMETRIC_EQ }
+            if (existingIdx < 0 && !eqEnabled) return@withLock
+
+            val mutableNodes = curState.nodes.toMutableList()
+            val eqNode = if (existingIdx >= 0) {
+                val old = mutableNodes[existingIdx]
+                old.copy(
+                    enabled = eqEnabled,
+                    eqProfileId = profileId ?: old.eqProfileId,
+                    label = profileName.ifBlank { old.label }
+                ).also { mutableNodes[existingIdx] = it }
+            } else {
+                DspNodeDto(
+                    id = nextNodeId(),
+                    type = DspNodeTypeId.PARAMETRIC_EQ,
+                    enabled = true,
+                    eqProfileId = profileId ?: -1L,
+                    label = profileName
+                ).also { mutableNodes.add(it) }
+            }
+
+            if (preampDb != null) {
+                val preampIdx = mutableNodes.indexOfFirst { it.type == DspNodeTypeId.PREAMP }
+                if (preampIdx >= 0) {
+                    mutableNodes[preampIdx] = mutableNodes[preampIdx].copy(p0 = preampDb)
+                }
+            }
+
+            val updated = curState.copy(
+                masterEnabled = if (eqEnabled) true else curState.masterEnabled,
+                activePresetId = -1L,
+                nodes = mutableNodes
+            )
+            if (_selectedRoute.value == route) {
+                _chainState.value = updated
+            }
+            AppDatabase.getDatabase(context).dspChainDao().saveRouteChain(
+                RouteDspChainEntity(
+                    routeKey = updated.route.key,
+                    masterEnabled = updated.masterEnabled,
+                    activePresetId = updated.activePresetId,
+                    nodesJson = nodesToJson(updated.nodes),
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+
+            pushChainToNative(
+                context = context,
+                state = updated,
+                liveBandsOverride = eqNode.id to (profileName.ifBlank { "EQ" } to bands)
+            )
+        }
+    }
+
+    suspend fun clearDeletedProfileFromChains(context: Context, profileId: Long) = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            val dao = AppDatabase.getDatabase(context).dspChainDao()
+            val activeRoute = _activeRoute.value
+            for (route in AudioRouteType.entries) {
+                val entity = dao.getRouteChain(route.key) ?: continue
+                val nodes = jsonToNodes(entity.nodesJson)
+                if (nodes.none { it.type == DspNodeTypeId.PARAMETRIC_EQ && it.eqProfileId == profileId }) continue
+                val cleaned = nodes.map { node ->
+                    if (node.type == DspNodeTypeId.PARAMETRIC_EQ && node.eqProfileId == profileId) {
+                        if (route == activeRoute) {
+                            pushRawEqBandsForNode(node.id, "EQ", emptyList())
+                        }
+                        node.copy(eqProfileId = -1L, label = "")
+                    } else node
+                }
+                val updatedEntity = entity.copy(
+                    nodesJson = nodesToJson(cleaned),
+                    updatedAt = System.currentTimeMillis()
+                )
+                dao.saveRouteChain(updatedEntity)
+                if (_selectedRoute.value == route) {
+                    _chainState.value = _chainState.value.copy(nodes = cleaned)
+                }
+            }
+            if (activeRoute == _selectedRoute.value) {
+                pushChainToNative(context, _chainState.value)
+            } else {
+                val activeEntity = loadOrCreateRouteEntity(context, activeRoute)
+                pushChainToNative(
+                    context,
+                    RouteChainState(
+                        route = activeRoute,
+                        masterEnabled = activeEntity.masterEnabled,
+                        activePresetId = activeEntity.activePresetId,
+                        nodes = jsonToNodes(activeEntity.nodesJson)
+                    )
+                )
+            }
+        }
+    }
+
     // ── Отправка цепочки в C++ ───────────────────────────────────────────────
 
-    private suspend fun pushChainToNative(context: Context, state: RouteChainState) {
+    private suspend fun pushChainToNative(
+        context: Context,
+        state: RouteChainState,
+        liveBandsOverride: Pair<Long, Pair<String, List<EqBandDto>>>? = null
+    ) {
         val db = AppDatabase.getDatabase(context)
         val n = state.nodes.size
 
         // Сначала загружаем полосы EQ для всех PARAMETRIC_EQ узлов
         for (node in state.nodes) {
             if (node.type == DspNodeTypeId.PARAMETRIC_EQ) {
-                pushEqBandsForNode(db, node)
+                if (liveBandsOverride != null && liveBandsOverride.first == node.id) {
+                    val (name, bands) = liveBandsOverride.second
+                    pushRawEqBandsForNode(node.id, name, bands)
+                } else {
+                    pushEqBandsForNode(db, node)
+                }
             }
         }
 
@@ -597,6 +730,17 @@ object DspChainManager {
             types = types,
             enabled = enabled,
             params = params
+        )
+    }
+
+    private fun pushRawEqBandsForNode(nodeId: Long, profileName: String, bands: List<EqBandDto>) {
+        NativeAudioPlayer.nativeSetEqNodeBands(
+            nodeId,
+            profileName,
+            FloatArray(bands.size) { bands[it].frequency },
+            FloatArray(bands.size) { bands[it].gainDb },
+            FloatArray(bands.size) { bands[it].q },
+            IntArray(bands.size) { bands[it].type }
         )
     }
 

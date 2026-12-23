@@ -39,6 +39,18 @@ object PermissionUtils {
         }
     }
 
+    // Разрешения для записи автобэкапа в общее хранилище (включая Android 10)
+    fun checkExternalBackupWritePermissions(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
     // Получить список необходимых разрешений в зависимости от версии Android
     fun getRequiredPermissions(): Array<String> {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -47,10 +59,8 @@ object PermissionUtils {
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             // Для Android 11+ MANAGE_EXTERNAL_STORAGE запрашивается через отдельный Intent
             arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            // Android 10 - нужно READ_EXTERNAL_STORAGE
-            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         } else {
+            // Android 10 и ниже: legacy external storage использует WRITE_EXTERNAL_STORAGE для папки HuskPlayer
             arrayOf(
                 Manifest.permission.READ_EXTERNAL_STORAGE,
                 Manifest.permission.WRITE_EXTERNAL_STORAGE

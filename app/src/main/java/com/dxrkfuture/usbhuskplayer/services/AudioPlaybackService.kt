@@ -269,6 +269,7 @@ class AudioPlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         Log.d(TAG, "onCreate")
+        com.dxrkfuture.usbhuskplayer.streaming.StreamPlaybackRegistry.init(applicationContext)
         val defaultTitle = AppLanguageManager.getString(this, R.string.service_playback_default_title)
         if (currentTrackName.isEmpty()) currentTrackName = defaultTitle
         if (lastKnownTitle.isEmpty()) lastKnownTitle = defaultTitle
