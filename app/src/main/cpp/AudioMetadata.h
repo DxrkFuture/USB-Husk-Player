@@ -3,6 +3,7 @@
 #include <vector>
 #include <map>
 #include <jni.h>
+#include "DspChain.h"
 
 extern "C" {
 #include <libavformat/avformat.h>
@@ -75,6 +76,7 @@ struct AudioMetadataNative {
 
     // Дополнительные метаданные
     std::map<std::string, std::string> extraTags;
+    ReplayGainTags replayGain;
 
     // Временная информация
     int64_t lastModified = 0;
@@ -95,6 +97,12 @@ public:
     std::vector<uint8_t> extractCover(const std::string& filepath,
                                       std::string* mimeType = nullptr,
                                       int* width = nullptr, int* height = nullptr);
+
+    // Извлечение тегов ReplayGain (FLAC/Ogg/MP3 TXXX и side data)
+    static void parseReplayGainDict(AVDictionary* dict, ReplayGainTags& rg);
+    static ReplayGainTags extractReplayGainFromFormat(AVFormatContext* fmtCtx,
+                                                      int audioStreamIndex,
+                                                      const std::string& filepath = "");
 
 private:
     // Получение тегов из словаря AVDictionary

@@ -313,6 +313,13 @@
     <string name="processing_limiter_release">Восстановление (Release)</string>
     <string name="processing_ms_int">%1$d мс</string>
     <string name="processing_limiter_soft_knee">Мягкий клиппер (Soft-knee)</string>
+    <string name="processing_norm_target">Целевая громкость</string>
+    <string name="processing_norm_max_boost">Макс. усиление</string>
+    <string name="processing_norm_speed">Скорость подстройки</string>
+    <string name="processing_rg_mode">Режим</string>
+    <string name="processing_rg_track">Трек</string>
+    <string name="processing_rg_album">Альбом</string>
+    <string name="processing_rg_prevent_clipping">Защита от клиппинга по пику</string>
     <string name="processing_eq_empty">Нет сохранённых профилей EQ. Создайте или загрузите наушники в AutoEQ.</string>
     <string name="processing_eq_profile_label">Профиль EQ / AutoEQ</string>
     <string name="processing_open_autoeq">Открыть AutoEQ и редактор полос</string>
@@ -345,6 +352,11 @@
     <string name="processing_node_limiter">Лимитер / Soft-Clipper</string>
     <string name="processing_node_limiter_short">Лимитер</string>
     <string name="processing_desc_limiter">Защита от клиппинга и мягкое выравнивание пиков</string>
+    <string name="processing_node_loudness_norm">Нормализация громкости (Auto Gain)</string>
+    <string name="processing_node_loudness_norm_short">Нормализация</string>
+    <string name="processing_desc_loudness_norm">Плавное выравнивание громкости треков и радио в реальном времени с защитой от клиппинга</string>
+    <string name="processing_node_replaygain">ReplayGain</string>
+    <string name="processing_desc_replaygain">Нормализация громкости по тегам трека/альбома с защитой от клиппинга</string>
     <string name="processing_node_generic">Эффект</string>
     <string name="processing_summary_harmonic_bass">Глубина %1$d%% · &lt;%2$d Гц</string>
     <string name="processing_summary_speaker_clarity">Середина %1$d%% · Воздух %2$d%%</string>
@@ -355,6 +367,8 @@
     <string name="processing_summary_reverb">Зал %1$d%% · Wet %2$d%%</string>
     <string name="processing_summary_tube">Drive %1$d%% · Mix %2$d%%</string>
     <string name="processing_summary_limiter">%1$.1f дБ · %2$s</string>
+    <string name="processing_summary_loudness_norm">Цель %1$.1f дБ · +%2$.0f дБ</string>
+    <string name="processing_summary_replaygain">%1$s · %2$+.1f дБ</string>
     <string name="processing_presets_sheet_title">Пресеты цепочек</string>
     <string name="processing_presets_defaults">Дефолтные</string>
     <string name="processing_presets_new">Новый</string>
@@ -679,6 +693,32 @@
     <string name="about_license_desc">USB Husk Player — аудиоплеер с прямым выводом звука на USB DAC в обход системного микшера Android.</string>
     <string name="about_license_libs_header">Используемые библиотеки с открытым кодом:</string>
     <string name="about_license_libs_body">• FFmpeg (LGPL 2.1+) — декодирование и libswresample\n• libusb 1.0 (LGPL 2.1+) — прямой изохронный USB Audio вывод\n• TagLib (LGPL / MPL) — чтение метаданных и обложек</string>
+    <string name="about_updates_section">Обновления и изменения</string>
+    <string name="about_update_check_title">Проверить обновление</string>
+    <string name="about_update_installed_sub">Установлена v%1$s (сборка %2$d)</string>
+    <string name="about_update_checking_sub">Проверяем релизы на GitHub…</string>
+    <string name="about_update_uptodate_sub">Установлена актуальная версия (%1$s, сборка %2$d)</string>
+    <string name="about_update_available_title">Доступно обновление: v%1$s</string>
+    <string name="about_update_available_sub">Готово к загрузке%1$s</string>
+    <string name="about_update_download_btn">Скачать</string>
+    <string name="about_update_open_release_btn">Открыть</string>
+    <string name="about_update_downloading_title">Загрузка v%1$s…</string>
+    <string name="about_update_ready_title">Обновление v%1$s загружено</string>
+    <string name="about_update_ready_sub">Нажмите «Обновить» для установки APK</string>
+    <string name="about_update_install_btn">Обновить</string>
+    <string name="about_update_error_title">Ошибка проверки обновлений</string>
+    <string name="about_update_file_missing">Загруженный APK-файл не найден</string>
+    <string name="about_update_install_permission_hint">Разрешите установку из этого источника и нажмите «Обновить» ещё раз</string>
+    <string name="about_changelog_title">История изменений</string>
+    <string name="about_changelog_sub_current">Текущая версия %1$s</string>
+    <string name="about_changelog_sub_newer">Доступна версия %1$s — посмотреть изменения</string>
+    <string name="about_changelog_tab_now">Сейчас</string>
+    <string name="about_changelog_tab_all">Все версии</string>
+    <string name="about_changelog_badge_new">В новой версии</string>
+    <string name="about_changelog_badge_current">Сейчас</string>
+    <string name="about_changelog_current_missing">Описание изменений для версии %1$s пока не добавлено в CHANGELOG.md.</string>
+    <string name="about_changelog_next_hint">Доступна следующая версия %1$s — смотрите вкладку «Все версии»</string>
+    <string name="about_changelog_whats_new">Что нового</string>
 
     <!-- Settings: Debug -->
     <string name="debug_enable_title">Включить отладку</string>
@@ -711,4 +751,10 @@
     <string name="service_scanner_completed">Сканирование завершено</string>
     <string name="service_scanner_cancelled">Сканирование отменено</string>
     <string name="service_scanner_files_subtext">Файлов: %1$d/%2$d</string>
+    <string name="service_update_channel_name">Обновления приложения</string>
+    <string name="service_update_channel_desc">Уведомление о загрузке обновлений USB Husk Player</string>
+    <string name="service_update_downloading_title">Загрузка USB Husk Player v%1$s</string>
+    <string name="service_update_ready_title">Обновление v%1$s готово</string>
+    <string name="service_update_ready_subtitle">Нажмите для установки</string>
+    <string name="service_update_error_title">Ошибка загрузки v%1$s</string>
 </resources>

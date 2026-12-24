@@ -7,7 +7,15 @@
 #include <unistd.h>
 #include <fstream>
 #include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <climits>
 #include <memory>
+
+extern "C" {
+#include <libavutil/replaygain.h>
+#include <libavcodec/packet.h>
+}
 
 // Добавляем недостающие заголовки TagLib
 #include <apefile.h>
@@ -16,6 +24,7 @@
 #include <opusfile.h>
 #include <asffile.h>
 #include <apetag.h>  // Для APE::Tag
+#include <textidentificationframe.h>
 
 #define LOG_TAG "AudioMetadata"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -303,6 +312,107 @@ void AudioMetadataScanner::parseTags(AVDictionary* dict, AudioMetadataNative& me
             }
         }
     }
+    parseReplayGainDict(dict, metadata.replayGain);
+}
+
+static bool parseReplayGainFloat(const std::string& raw, float& out) {
+    if (raw.empty()) return false;
+    char* endPtr = nullptr;
+    double val = std::strtod(raw.c_str(), &endPtr);
+    if (endPtr == raw.c_str() || !std::isfinite(val)) return false;
+    out = static_cast<float>(val);
+    return true;
+}
+
+static void applyReplayGainTag(const std::string& rawKey, const std::string& rawVal, ReplayGainTags& rg) {
+    std::string key = trim(toLower(rawKey));
+    if (key.rfind("txxx:", 0) == 0) {
+        key = trim(key.substr(5));
+    }
+    float val = 0.0f;
+    if (key == "replaygain_track_gain") {
+        if (parseReplayGainFloat(rawVal, val)) { rg.hasTrackGain = true; rg.trackGainDb = val; }
+    } else if (key == "replaygain_album_gain") {
+        if (parseReplayGainFloat(rawVal, val)) { rg.hasAlbumGain = true; rg.albumGainDb = val; }
+    } else if (key == "replaygain_track_peak") {
+        if (parseReplayGainFloat(rawVal, val) && val > 0.0f) { rg.hasTrackPeak = true; rg.trackPeak = val; }
+    } else if (key == "replaygain_album_peak") {
+        if (parseReplayGainFloat(rawVal, val) && val > 0.0f) { rg.hasAlbumPeak = true; rg.albumPeak = val; }
+    }
+}
+
+void AudioMetadataScanner::parseReplayGainDict(AVDictionary* dict, ReplayGainTags& rg) {
+    if (!dict) return;
+    AVDictionaryEntry* tag = nullptr;
+    while ((tag = av_dict_get(dict, "", tag, AV_DICT_IGNORE_SUFFIX))) {
+        if (!tag->key || !tag->value) continue;
+        applyReplayGainTag(tag->key, trim(tag->value), rg);
+    }
+}
+
+ReplayGainTags AudioMetadataScanner::extractReplayGainFromFormat(
+        AVFormatContext* fmtCtx, int audioStreamIndex, const std::string& filepath) {
+    ReplayGainTags rg;
+    if (!fmtCtx) return rg;
+
+    if (fmtCtx->metadata) {
+        parseReplayGainDict(fmtCtx->metadata, rg);
+    }
+    if (audioStreamIndex >= 0 && static_cast<unsigned int>(audioStreamIndex) < fmtCtx->nb_streams) {
+        AVStream* st = fmtCtx->streams[audioStreamIndex];
+        if (st) {
+            if (st->metadata) parseReplayGainDict(st->metadata, rg);
+            if (st->codecpar) {
+                const AVPacketSideData* sd = av_packet_side_data_get(
+                        st->codecpar->coded_side_data,
+                        st->codecpar->nb_coded_side_data,
+                        AV_PKT_DATA_REPLAYGAIN);
+                if (sd && sd->size >= sizeof(AVReplayGain)) {
+                    const auto* avrg = reinterpret_cast<const AVReplayGain*>(sd->data);
+                    if (!rg.hasTrackGain && avrg->track_gain != INT32_MIN) {
+                        rg.hasTrackGain = true;
+                        rg.trackGainDb = static_cast<float>(avrg->track_gain) / 100000.0f;
+                    }
+                    if (!rg.hasAlbumGain && avrg->album_gain != INT32_MIN) {
+                        rg.hasAlbumGain = true;
+                        rg.albumGainDb = static_cast<float>(avrg->album_gain) / 100000.0f;
+                    }
+                    if (!rg.hasTrackPeak && avrg->track_peak > 0) {
+                        rg.hasTrackPeak = true;
+                        rg.trackPeak = static_cast<float>(avrg->track_peak) / 100000.0f;
+                    }
+                    if (!rg.hasAlbumPeak && avrg->album_peak > 0) {
+                        rg.hasAlbumPeak = true;
+                        rg.albumPeak = static_cast<float>(avrg->album_peak) / 100000.0f;
+                    }
+                }
+            }
+        }
+    }
+
+    // Фолбэк для локальных MP3 с ID3v2 TXXX, если FFmpeg не пробросил TXXX в metadata
+    const bool isMp3 = filepath.size() >= 4 &&
+                       toLower(filepath.substr(filepath.size() - 4)) == ".mp3";
+    if (!rg.hasTrackGain && !rg.hasAlbumGain && isMp3) {
+        try {
+            TagLib::FileStream stream(filepath.c_str(), true);
+            if (stream.isOpen()) {
+                TagLib::MPEG::File file(&stream, false);
+                if (file.isValid() && file.ID3v2Tag()) {
+                    const auto& frames = file.ID3v2Tag()->frameListMap()["TXXX"];
+                    for (auto* frame : frames) {
+                        auto* txxx = dynamic_cast<TagLib::ID3v2::UserTextIdentificationFrame*>(frame);
+                        if (!txxx) continue;
+                        std::string desc = txxx->description().to8Bit(true);
+                        TagLib::StringList fields = txxx->fieldList();
+                        std::string val = (fields.size() >= 2) ? fields[1].to8Bit(true) : "";
+                        applyReplayGainTag(desc, trim(val), rg);
+                    }
+                }
+            }
+        } catch (...) {}
+    }
+    return rg;
 }
 
 std::string AudioMetadataScanner::detectMimeTypeFromExtension(const std::string& filepath) {

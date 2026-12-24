@@ -35,8 +35,11 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -802,12 +805,17 @@ fun ContentSettings(onBack: () -> Unit) {
 @Composable
 fun AboutPage(onBack: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val debugModule = remember { DebugModule.getInstance() }
     val isDebugEnabled by debugModule.getDebugStateFlow().collectAsState()
+    val updateStatus by AppUpdateManager.status.collectAsState()
+    val changelogState by AppUpdateManager.changelog.collectAsState()
     val bottomPadding = LocalBottomContentPadding.current
 
     var mascotTapCount by remember { mutableIntStateOf(0) }
     var showLicenseDialog by remember { mutableStateOf(false) }
+    var showChangelogDialog by remember { mutableStateOf(false) }
+    var changelogInitialTab by remember { mutableIntStateOf(0) }
 
     val batModeUnlocked = mascotTapCount >= 5
     val mascotScale by animateFloatAsState(
@@ -819,15 +827,14 @@ fun AboutPage(onBack: () -> Unit) {
         label = "mascotBounce"
     )
 
-    val appVersion = remember {
-        try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0"
-        } catch (e: Exception) {
-            "1.0"
-        }
-    }
+    val appVersion = remember { AppUpdateManager.getInstalledVersionName(context) }
+    val appVersionCode = remember { AppUpdateManager.getInstalledVersionCode(context) }
     val today = remember { LocalDate.now() }
     val seasonalEvents = remember(today) { resolveAboutSeasonalEvents(today) }
+
+    LaunchedEffect(Unit) {
+        AppUpdateManager.loadBundledChangelog(context)
+    }
 
     fun showToast(message: String) {
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
@@ -1008,6 +1015,57 @@ fun AboutPage(onBack: () -> Unit) {
             Spacer(Modifier.height(24.dp))
 
             Column(Modifier.fillMaxWidth()) {
+                val newerVersionInChangelog = remember(changelogState.entries, appVersion) {
+                    changelogState.entries.firstOrNull {
+                        AppUpdateManager.classifyEntry(it.version, appVersion) ==
+                            AppUpdateManager.ChangelogEntryRelation.NEWER
+                    }?.version
+                }
+                val detectedNewVersion = when (val st = updateStatus) {
+                    is AppUpdateManager.UpdateStatus.UpdateAvailable -> st.release.versionName
+                    is AppUpdateManager.UpdateStatus.Downloading -> st.release.versionName
+                    is AppUpdateManager.UpdateStatus.ReadyToInstall -> st.release.versionName
+                    else -> newerVersionInChangelog
+                }
+
+                HuskSectionLabel(stringResource(R.string.about_updates_section))
+                AboutUpdateRow(
+                    status = updateStatus,
+                    appVersion = appVersion,
+                    appVersionCode = appVersionCode,
+                    onCheck = { scope.launch { AppUpdateManager.checkForUpdates(context) } },
+                    onDownload = { rel -> AppUpdateManager.startDownload(context, rel) },
+                    onCancelDownload = { AppUpdateManager.cancelDownload(context) },
+                    onInstall = { file -> AppUpdateManager.installDownloadedApk(context, file) },
+                    onOpenReleasePage = { url -> openUrl(url) },
+                    onOpenWhatsNew = {
+                        changelogInitialTab = 1
+                        showChangelogDialog = true
+                        scope.launch { AppUpdateManager.refreshChangelog(context) }
+                    }
+                )
+                HairlineDivider(startIndent = 56.dp, endIndent = 20.dp)
+                SettingsItem(
+                    icon = Icons.Default.History,
+                    iconTint = if (detectedNewVersion != null) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    title = stringResource(R.string.about_changelog_title),
+                    subtitle = if (detectedNewVersion != null) {
+                        stringResource(R.string.about_changelog_sub_newer, detectedNewVersion)
+                    } else {
+                        stringResource(R.string.about_changelog_sub_current, appVersion)
+                    },
+                    onClick = {
+                        changelogInitialTab = 0
+                        showChangelogDialog = true
+                        scope.launch { AppUpdateManager.refreshChangelog(context) }
+                    }
+                )
+
+                Spacer(Modifier.height(14.dp))
                 HuskSectionLabel(stringResource(R.string.about_support_section))
                 SettingsItem(
                     icon = Icons.Default.Favorite,
@@ -1122,6 +1180,474 @@ fun AboutPage(onBack: () -> Unit) {
                 }
             }
         )
+    }
+
+    if (showChangelogDialog) {
+        ChangelogDialog(
+            appVersion = appVersion,
+            changelogState = changelogState,
+            initialTab = changelogInitialTab,
+            onDismiss = { showChangelogDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun AboutUpdateRow(
+    status: AppUpdateManager.UpdateStatus,
+    appVersion: String,
+    appVersionCode: Long,
+    onCheck: () -> Unit,
+    onDownload: (AppUpdateManager.UpdateReleaseInfo) -> Unit,
+    onCancelDownload: () -> Unit,
+    onInstall: (File) -> Unit,
+    onOpenReleasePage: (String) -> Unit,
+    onOpenWhatsNew: () -> Unit
+) {
+    val canClickRow = status is AppUpdateManager.UpdateStatus.Idle ||
+        status is AppUpdateManager.UpdateStatus.UpToDate ||
+        status is AppUpdateManager.UpdateStatus.Error
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (canClickRow) Modifier.clickable(onClick = onCheck) else Modifier)
+            .padding(horizontal = 20.dp, vertical = 14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            when (status) {
+                is AppUpdateManager.UpdateStatus.Checking -> {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.dp
+                    )
+                }
+                is AppUpdateManager.UpdateStatus.UpToDate -> {
+                    Icon(
+                        Icons.Default.CheckCircle,
+                        null,
+                        Modifier.size(22.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+                is AppUpdateManager.UpdateStatus.UpdateAvailable,
+                is AppUpdateManager.UpdateStatus.Downloading,
+                is AppUpdateManager.UpdateStatus.ReadyToInstall -> {
+                    Icon(
+                        Icons.Default.SystemUpdate,
+                        null,
+                        Modifier.size(22.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+                is AppUpdateManager.UpdateStatus.Error -> {
+                    Icon(
+                        Icons.Default.ErrorOutline,
+                        null,
+                        Modifier.size(22.dp),
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                }
+                else -> {
+                    Icon(
+                        Icons.Default.SystemUpdateAlt,
+                        null,
+                        Modifier.size(22.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(14.dp))
+
+            Column(Modifier.weight(1f)) {
+                val titleText = when (status) {
+                    is AppUpdateManager.UpdateStatus.UpdateAvailable ->
+                        stringResource(R.string.about_update_available_title, status.release.versionName)
+                    is AppUpdateManager.UpdateStatus.Downloading ->
+                        stringResource(R.string.about_update_downloading_title, status.release.versionName)
+                    is AppUpdateManager.UpdateStatus.ReadyToInstall ->
+                        stringResource(R.string.about_update_ready_title, status.release.versionName)
+                    is AppUpdateManager.UpdateStatus.Error ->
+                        stringResource(R.string.about_update_error_title)
+                    else -> stringResource(R.string.about_update_check_title)
+                }
+                val subtitleText = when (status) {
+                    is AppUpdateManager.UpdateStatus.Idle ->
+                        stringResource(R.string.about_update_installed_sub, appVersion, appVersionCode)
+                    is AppUpdateManager.UpdateStatus.Checking ->
+                        stringResource(R.string.about_update_checking_sub)
+                    is AppUpdateManager.UpdateStatus.UpToDate ->
+                        stringResource(R.string.about_update_uptodate_sub, status.currentVersion, appVersionCode)
+                    is AppUpdateManager.UpdateStatus.UpdateAvailable -> {
+                        val sizePart = status.release.asset?.size?.takeIf { it > 0L }?.let {
+                            String.format(java.util.Locale.US, " · %.1f MB", it / (1024f * 1024f))
+                        }.orEmpty()
+                        stringResource(R.string.about_update_available_sub, sizePart)
+                    }
+                    is AppUpdateManager.UpdateStatus.Downloading -> {
+                        if (status.totalBytes > 0L) {
+                            val pct = ((status.downloadedBytes * 100L) / status.totalBytes).toInt().coerceIn(0, 100)
+                            String.format(
+                                java.util.Locale.US,
+                                "%.1f / %.1f MB (%d%%)",
+                                status.downloadedBytes / (1024f * 1024f),
+                                status.totalBytes / (1024f * 1024f),
+                                pct
+                            )
+                        } else {
+                            String.format(java.util.Locale.US, "%.1f MB", status.downloadedBytes / (1024f * 1024f))
+                        }
+                    }
+                    is AppUpdateManager.UpdateStatus.ReadyToInstall ->
+                        stringResource(R.string.about_update_ready_sub)
+                    is AppUpdateManager.UpdateStatus.Error -> status.message
+                }
+
+                Text(
+                    titleText,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    subtitleText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (canClickRow) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowForwardIos,
+                    null,
+                    Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                )
+            }
+        }
+
+        when (status) {
+            is AppUpdateManager.UpdateStatus.UpdateAvailable -> {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.padding(start = 36.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (status.release.asset != null) {
+                        Button(
+                            onClick = { onDownload(status.release) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Default.Download, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.about_update_download_btn))
+                        }
+                    } else {
+                        Button(
+                            onClick = { onOpenReleasePage(status.release.htmlUrl) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Text(stringResource(R.string.about_update_open_release_btn))
+                        }
+                    }
+                    TextButton(onClick = onOpenWhatsNew) {
+                        Text(stringResource(R.string.about_changelog_whats_new))
+                    }
+                }
+            }
+            is AppUpdateManager.UpdateStatus.Downloading -> {
+                Spacer(Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier.padding(start = 36.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (status.totalBytes > 0L) {
+                        val rawFraction = (status.downloadedBytes.toFloat() / status.totalBytes.toFloat()).coerceIn(0f, 1f)
+                        val animatedProgress by animateFloatAsState(
+                            targetValue = rawFraction,
+                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                            label = "updateDownloadProgress"
+                        )
+                        LinearProgressIndicator(
+                            progress = { animatedProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = onCancelDownload) {
+                            Text(stringResource(R.string.common_cancel))
+                        }
+                    }
+                }
+            }
+            is AppUpdateManager.UpdateStatus.ReadyToInstall -> {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.padding(start = 36.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { onInstall(status.apkFile) },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Default.InstallMobile, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.about_update_install_btn))
+                    }
+                    TextButton(onClick = onOpenWhatsNew) {
+                        Text(stringResource(R.string.about_changelog_whats_new))
+                    }
+                }
+            }
+            else -> Unit
+        }
+    }
+}
+
+@Composable
+private fun ChangelogDialog(
+    appVersion: String,
+    changelogState: AppUpdateManager.ChangelogState,
+    initialTab: Int,
+    onDismiss: () -> Unit
+) {
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
+    val entries = changelogState.entries
+    val currentEntry = remember(entries, appVersion) {
+        AppUpdateManager.findCurrentEntry(entries, appVersion)
+    }
+    val newerEntry = remember(entries, appVersion) {
+        entries.firstOrNull {
+            AppUpdateManager.classifyEntry(it.version, appVersion) ==
+                AppUpdateManager.ChangelogEntryRelation.NEWER
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    stringResource(R.string.about_changelog_title),
+                    modifier = Modifier.weight(1f)
+                )
+                if (changelogState.isLoadingRemote) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                TabRow(
+                    selectedTabIndex = selectedTab,
+                    containerColor = Color.Transparent
+                ) {
+                    Tab(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        text = { Text(stringResource(R.string.about_changelog_tab_now)) }
+                    )
+                    Tab(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        text = { Text(stringResource(R.string.about_changelog_tab_all)) }
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 160.dp, max = 380.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (selectedTab == 0) {
+                        if (newerEntry != null) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selectedTab = 1 }
+                            ) {
+                                Text(
+                                    stringResource(R.string.about_changelog_next_hint, newerEntry.version),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+
+                        if (currentEntry != null) {
+                            ChangelogVersionBlock(
+                                entry = currentEntry,
+                                relation = AppUpdateManager.ChangelogEntryRelation.CURRENT
+                            )
+                        } else {
+                            Text(
+                                stringResource(R.string.about_changelog_current_missing, appVersion),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        if (entries.isEmpty()) {
+                            Text(
+                                stringResource(R.string.about_changelog_current_missing, appVersion),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            entries.forEachIndexed { index, entry ->
+                                if (index > 0) HairlineDivider()
+                                ChangelogVersionBlock(
+                                    entry = entry,
+                                    relation = AppUpdateManager.classifyEntry(entry.version, appVersion)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.common_close))
+            }
+        }
+    )
+}
+
+@Composable
+private fun ChangelogVersionBlock(
+    entry: AppUpdateManager.ChangelogEntry,
+    relation: AppUpdateManager.ChangelogEntryRelation
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                "v${entry.version}",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            if (entry.date.isNotBlank()) {
+                Text(
+                    entry.date,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            when (relation) {
+                AppUpdateManager.ChangelogEntryRelation.NEWER -> {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            stringResource(R.string.about_changelog_badge_new),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                AppUpdateManager.ChangelogEntryRelation.CURRENT -> {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Text(
+                            stringResource(R.string.about_changelog_badge_current),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                AppUpdateManager.ChangelogEntryRelation.OLDER -> Unit
+            }
+        }
+
+        entry.body.lineSequence().forEach { rawLine ->
+            val line = rawLine.trim()
+            if (line.isEmpty()) return@forEach
+            when {
+                line.startsWith("### ") -> {
+                    Text(
+                        line.removePrefix("### ").trim(),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+                line.startsWith("- ") -> {
+                    val content = line.removePrefix("- ").trim()
+                    Text(
+                        renderInlineMarkdownBold("• $content"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                else -> {
+                    Text(
+                        renderInlineMarkdownBold(line),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun renderInlineMarkdownBold(text: String) = buildAnnotatedString {
+    var idx = 0
+    while (idx < text.length) {
+        val start = text.indexOf("**", idx)
+        if (start < 0) {
+            append(text.substring(idx))
+            break
+        }
+        val end = text.indexOf("**", start + 2)
+        if (end < 0) {
+            append(text.substring(idx))
+            break
+        }
+        append(text.substring(idx, start))
+        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+            append(text.substring(start + 2, end))
+        }
+        idx = end + 2
     }
 }
 

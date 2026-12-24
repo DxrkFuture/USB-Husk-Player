@@ -27,8 +27,8 @@ android {
         applicationId = "com.dxrkfuture.usbhuskplayer"
         minSdk = 26
         targetSdk = 34
-        versionCode = 28
-        versionName = "1.2.2"
+        versionCode = 29
+        versionName = "1.2.3"
 
         // НАСТРОЙКИ ДЛЯ НАТИВНОГО КОДА
         externalNativeBuild {
@@ -127,9 +127,11 @@ android {
     }
 
     // УБЕДИТЕСЬ, ЧТО JNI LIBRARIES ВКЛЮЧЕНЫ
+    val changelogAssetsDir = layout.buildDirectory.dir("generated/changelogAssets")
     sourceSets {
         getByName("main") {
             jniLibs.srcDirs("src/main/jniLibs")
+            assets.srcDir(changelogAssetsDir)
         }
     }
 
@@ -205,4 +207,15 @@ dependencies {
     // 2.10.0 требует compileSdk 37 + AGP 9.1 — у тебя 35 / 8.7.2
     // 2.8.5 работает с compileSdk 34–35 и AGP 8.7
     implementation("androidx.navigation:navigation-compose:2.8.5")
+}
+
+val syncChangelogAsset by tasks.registering(Copy::class) {
+    from(rootProject.file("CHANGELOG.md"))
+    into(layout.buildDirectory.dir("generated/changelogAssets"))
+}
+
+tasks.matching {
+    it.name == "preBuild" || (it.name.startsWith("merge") && it.name.endsWith("Assets"))
+}.configureEach {
+    dependsOn(syncChangelogAsset)
 }

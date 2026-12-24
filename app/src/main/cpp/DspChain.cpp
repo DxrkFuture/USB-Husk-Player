@@ -634,6 +634,159 @@ namespace {
         double envGain_      = 1.0;
     };
 
+// ── 10. LOUDNESS_NORM (динамическая RMS-нормализация с anti-clipping и гейтом) ─
+    class LoudnessNormModule final : public IDspModule {
+    public:
+        DspNodeType type() const override { return DspNodeType::LOUDNESS_NORM; }
+        void configure(const DspNodeConfig& cfg, int sr, int, bool reset) override {
+            int safeSr = (sr > 0) ? sr : 44100;
+            double targetDb   = clampd((double)cfg.p[0], -24.0, -6.0);
+            double maxBoostDb = clampd((double)cfg.p[1], 0.0, 18.0);
+            double speed      = clampd((double)cfg.p[2], 0.0, 1.0);
+
+            targetRms_ = std::pow(10.0, targetDb / 20.0);
+            maxGain_   = std::pow(10.0, maxBoostDb / 20.0);
+            minGain_   = std::pow(10.0, -24.0 / 20.0);
+
+            double rmsTau = 0.65 - 0.40 * speed;
+            double attTau = 0.16 - 0.10 * speed;
+            double relTau = 2.60 - 2.15 * speed;
+
+            rmsCoef_  = std::exp(-1.0 / (rmsTau * (double)safeSr));
+            attCoef_  = std::exp(-1.0 / (attTau * (double)safeSr));
+            relCoef_  = std::exp(-1.0 / (relTau * (double)safeSr));
+            idleCoef_ = std::exp(-1.0 / (4.0 * (double)safeSr));
+
+            if (reset || preparedRate_ != safeSr) {
+                rmsSq_        = targetRms_ * targetRms_;
+                curGain_      = 1.0;
+                preparedRate_ = safeSr;
+            }
+        }
+        void process(double* data, size_t numFrames, int ch) override {
+            if (ch <= 0) return;
+            constexpr double kGateSq  = 6.31e-6; // -52 dBFS
+            constexpr double kCeiling = 0.944;   // -0.5 dBFS защита от клиппинга
+            const double invCh = 1.0 / (double)ch;
+
+            for (size_t f = 0; f < numFrames; ++f) {
+                double* frame = data + f * (size_t)ch;
+                double sumSq = 0.0;
+                double peak  = 0.0;
+                for (int c = 0; c < ch; ++c) {
+                    double x = frame[c];
+                    sumSq += x * x;
+                    double ax = std::abs(x);
+                    if (ax > peak) peak = ax;
+                }
+                double meanSq = sumSq * invCh;
+                rmsSq_ = rmsCoef_ * rmsSq_ + (1.0 - rmsCoef_) * meanSq;
+
+                if (rmsSq_ > kGateSq) {
+                    double rms = std::sqrt(rmsSq_);
+                    double desired = clampd(targetRms_ / std::max(rms, 1e-6), minGain_, maxGain_);
+                    double coef = (desired < curGain_) ? attCoef_ : relCoef_;
+                    curGain_ = desired + coef * (curGain_ - desired);
+                } else {
+                    curGain_ = 1.0 + idleCoef_ * (curGain_ - 1.0);
+                }
+
+                if (peak * curGain_ > kCeiling && peak > 1e-9) {
+                    double safeGain = kCeiling / peak;
+                    if (safeGain < curGain_) curGain_ = safeGain;
+                }
+
+                for (int c = 0; c < ch; ++c) {
+                    frame[c] *= curGain_;
+                }
+            }
+        }
+    private:
+        int    preparedRate_ = 0;
+        double targetRms_    = 0.1995; // -14 dBFS
+        double maxGain_      = 2.818;  // +9 dB
+        double minGain_      = 0.0631; // -24 dB
+        double rmsCoef_      = 0.9999;
+        double attCoef_      = 0.9998;
+        double relCoef_      = 0.99998;
+        double idleCoef_     = 0.99999;
+        double rmsSq_        = 0.0398;
+        double curGain_      = 1.0;
+    };
+
+// ── 11. REPLAYGAIN (применение тегов ReplayGain с выбором Track/Album, преампом и защитой от клиппинга)
+    class ReplayGainModule final : public IDspModule {
+    public:
+        DspNodeType type() const override { return DspNodeType::REPLAYGAIN; }
+        void configure(const DspNodeConfig& cfg, int sr, int, bool reset) override {
+            const bool albumMode       = (cfg.p[0] >= 0.5f);
+            const double preampDb      = clampd((double)cfg.p[1], -15.0, 15.0);
+            const bool preventClipping = (cfg.p[2] >= 0.5f);
+            const ReplayGainTags& rg   = cfg.replayGain;
+
+            bool hasGain = false;
+            double tagGainDb = 0.0;
+            bool hasPeak = false;
+            double peak = 1.0;
+
+            if (albumMode && rg.hasAlbumGain) {
+                hasGain   = true;
+                tagGainDb = (double)rg.albumGainDb;
+                if (rg.hasAlbumPeak && rg.albumPeak > 0.0f) {
+                    hasPeak = true;
+                    peak    = (double)rg.albumPeak;
+                } else if (rg.hasTrackPeak && rg.trackPeak > 0.0f) {
+                    hasPeak = true;
+                    peak    = (double)rg.trackPeak;
+                }
+            } else if (rg.hasTrackGain) {
+                hasGain   = true;
+                tagGainDb = (double)rg.trackGainDb;
+                if (rg.hasTrackPeak && rg.trackPeak > 0.0f) {
+                    hasPeak = true;
+                    peak    = (double)rg.trackPeak;
+                }
+            } else if (!albumMode && rg.hasAlbumGain) {
+                hasGain   = true;
+                tagGainDb = (double)rg.albumGainDb;
+                if (rg.hasAlbumPeak && rg.albumPeak > 0.0f) {
+                    hasPeak = true;
+                    peak    = (double)rg.albumPeak;
+                }
+            }
+
+            double gainLinear = 1.0;
+            if (hasGain) {
+                gainLinear = std::pow(10.0, (tagGainDb + preampDb) / 20.0);
+                if (preventClipping && hasPeak && peak > 0.0 && (gainLinear * peak) > 1.0) {
+                    gainLinear = 1.0 / peak;
+                }
+            }
+
+            targetGain_ = gainLinear;
+            smoothCoef_ = 1.0 - std::exp(-1.0 / (0.005 * std::max(8000, sr)));
+            if (reset || !inited_) {
+                currentGain_ = targetGain_;
+                inited_ = true;
+            }
+        }
+        void process(double* data, size_t numFrames, int ch) override {
+            if (std::abs(currentGain_ - 1.0) < 1e-7 && std::abs(targetGain_ - 1.0) < 1e-7) {
+                return;
+            }
+            for (size_t f = 0; f < numFrames; ++f) {
+                currentGain_ += smoothCoef_ * (targetGain_ - currentGain_);
+                double* frame = data + f * (size_t)ch;
+                for (int c = 0; c < ch; ++c) frame[c] *= currentGain_;
+            }
+        }
+    private:
+        bool   inited_      = false;
+        double currentGain_ = 1.0;
+        double targetGain_  = 1.0;
+        double smoothCoef_  = 0.01;
+    };
+
 } // namespace
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -652,6 +805,8 @@ std::unique_ptr<IDspModule> DspChainEngine::createModule(DspNodeType type) {
         case DspNodeType::REVERB:          return std::make_unique<ReverbModule>();
         case DspNodeType::TUBE_WARMTH:     return std::make_unique<TubeWarmthModule>();
         case DspNodeType::LIMITER:         return std::make_unique<LimiterModule>();
+        case DspNodeType::LOUDNESS_NORM:   return std::make_unique<LoudnessNormModule>();
+        case DspNodeType::REPLAYGAIN:      return std::make_unique<ReplayGainModule>();
         default:                           return nullptr;
     }
 }
@@ -681,7 +836,13 @@ void DspChainEngine::sync(const DspChainConfig& cfg,
         }
         if (!reused) continue;
 
-        reused->configure(nc, sampleRate, channels, forceReset || isNew);
+        if (nc.type == DspNodeType::REPLAYGAIN) {
+            DspNodeConfig rgCfg = nc;
+            rgCfg.replayGain = cfg.replayGain;
+            reused->configure(rgCfg, sampleRate, channels, forceReset || isNew);
+        } else {
+            reused->configure(nc, sampleRate, channels, forceReset || isNew);
+        }
 
         ActiveSlot slot;
         slot.id      = nc.id;

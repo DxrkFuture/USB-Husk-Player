@@ -549,6 +549,7 @@ Java_com_dxrkfuture_usbhuskplayer_Utils_NativeAudioPlayer_nativeInit(
         DspChainConfig chainCopy;
         {
             std::lock_guard<std::mutex> dl(g_dsp_mutex);
+            g_dsp_chain.replayGain = g_decoder->getReplayGain();
             cfgCopy   = g_dsp_config;
             chainCopy = g_dsp_chain;
         }
@@ -801,6 +802,10 @@ Java_com_dxrkfuture_usbhuskplayer_Utils_NativeAudioPlayer_nativeCleanup(
     }
     if (g_decoder) { g_decoder->close(); g_decoder.reset(); }
     if (g_filter)  { g_filter.reset(); }
+    {
+        std::lock_guard<std::mutex> dl(g_dsp_mutex);
+        g_dsp_chain.replayGain = ReplayGainTags{};
+    }
 
     g_currentFilePath.clear();
     LOGD("nativeCleanup: done");
@@ -1342,6 +1347,8 @@ Java_com_dxrkfuture_usbhuskplayer_Utils_NativeAudioPlayer_nativeGetPipelineInfo(
                     case DspNodeType::REVERB:          chainStr += "Reverb"; break;
                     case DspNodeType::TUBE_WARMTH:     chainStr += "Tube"; break;
                     case DspNodeType::LIMITER:         chainStr += "Limiter"; break;
+                    case DspNodeType::LOUDNESS_NORM:   chainStr += "Normalizer"; break;
+                    case DspNodeType::REPLAYGAIN:      chainStr += "ReplayGain"; break;
                 }
             }
             jni_put_string(env, map, "chainSummary", chainStr);

@@ -43,9 +43,23 @@ class CoreLogicParsersTest {
 
     @Test
     fun dspChainNodesJson_roundTripAndInvalidInputFallback() {
+        val normDefault = DspChainManager.createDefaultNode(DspNodeTypeId.LOUDNESS_NORM)
+        assertEquals(DspNodeTypeId.LOUDNESS_NORM, normDefault.type)
+        assertEquals(-14f, normDefault.p0, 0.01f)
+        assertEquals(9f, normDefault.p1, 0.01f)
+        assertEquals(0.5f, normDefault.p2, 0.01f)
+
+        val rgDefault = DspChainManager.createDefaultNode(DspNodeTypeId.REPLAYGAIN)
+        assertEquals(DspNodeTypeId.REPLAYGAIN, rgDefault.type)
+        assertEquals(0f, rgDefault.p0, 0.01f)
+        assertEquals(0f, rgDefault.p1, 0.01f)
+        assertEquals(1f, rgDefault.p2, 0.01f)
+
         val original = listOf(
             DspNodeDto(id = 11L, type = DspNodeTypeId.PREAMP, enabled = true, p0 = -2.5f),
-            DspNodeDto(id = 22L, type = DspNodeTypeId.PARAMETRIC_EQ, enabled = true, eqProfileId = 7L, label = "HD650")
+            DspNodeDto(id = 22L, type = DspNodeTypeId.PARAMETRIC_EQ, enabled = true, eqProfileId = 7L, label = "HD650"),
+            normDefault,
+            rgDefault
         )
         val encoded = DspChainManager.nodesToJson(original)
         val decoded = DspChainManager.jsonToNodes(encoded)

@@ -1151,6 +1151,79 @@ private fun DspNodeCard(
                                 )
                             }
                         }
+                        DspNodeTypeId.LOUDNESS_NORM -> {
+                            RackSlider(
+                                title = stringResource(R.string.processing_norm_target),
+                                valueText = stringResource(R.string.processing_db_plain, node.p0.coerceIn(-24f, -6f)),
+                                value = node.p0.coerceIn(-24f, -6f),
+                                range = -24f..-6f,
+                                onChange = { onUpdateLive(node.copy(p0 = it)) },
+                                onFinish = onCommitChange
+                            )
+                            RackSlider(
+                                title = stringResource(R.string.processing_norm_max_boost),
+                                valueText = stringResource(R.string.processing_db_signed, node.p1.coerceIn(0f, 18f)),
+                                value = node.p1.coerceIn(0f, 18f),
+                                range = 0f..18f,
+                                onChange = { onUpdateLive(node.copy(p1 = it)) },
+                                onFinish = onCommitChange
+                            )
+                            RackSlider(
+                                title = stringResource(R.string.processing_norm_speed),
+                                valueText = "${(node.p2.coerceIn(0f, 1f) * 100).roundToInt()}%",
+                                value = node.p2.coerceIn(0f, 1f),
+                                range = 0f..1f,
+                                onChange = { onUpdateLive(node.copy(p2 = it)) },
+                                onFinish = onCommitChange
+                            )
+                        }
+                        DspNodeTypeId.REPLAYGAIN -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    stringResource(R.string.processing_rg_mode),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                HuskPill(
+                                    selected = node.p0 < 0.5f,
+                                    label = stringResource(R.string.processing_rg_track),
+                                    onClick = { onUpdateImmediate(node.copy(p0 = 0f)) }
+                                )
+                                HuskPill(
+                                    selected = node.p0 >= 0.5f,
+                                    label = stringResource(R.string.processing_rg_album),
+                                    onClick = { onUpdateImmediate(node.copy(p0 = 1f)) }
+                                )
+                            }
+                            RackSlider(
+                                title = stringResource(R.string.processing_preamp_gain),
+                                valueText = stringResource(
+                                    R.string.processing_db_signed,
+                                    node.p1.coerceIn(-15f, 15f)
+                                ),
+                                value = node.p1.coerceIn(-15f, 15f),
+                                range = -15f..15f,
+                                onChange = { onUpdateLive(node.copy(p1 = it)) },
+                                onFinish = onCommitChange
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    stringResource(R.string.processing_rg_prevent_clipping),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Switch(
+                                    checked = node.p2 >= 0.5f,
+                                    onCheckedChange = { onUpdateImmediate(node.copy(p2 = if (it) 1f else 0f)) }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1304,6 +1377,18 @@ private fun EffectCatalogSheet(onSelectType: (Int) -> Unit) {
                 DspNodeTypeId.LIMITER,
                 context.getString(R.string.processing_node_limiter),
                 context.getString(R.string.processing_desc_limiter)
+            ),
+            CatalogItem(
+                catDynamics,
+                DspNodeTypeId.LOUDNESS_NORM,
+                context.getString(R.string.processing_node_loudness_norm),
+                context.getString(R.string.processing_desc_loudness_norm)
+            ),
+            CatalogItem(
+                catDynamics,
+                DspNodeTypeId.REPLAYGAIN,
+                context.getString(R.string.processing_node_replaygain),
+                context.getString(R.string.processing_desc_replaygain)
             )
         ).groupBy { it.category }
     }
@@ -1658,6 +1743,8 @@ private fun nodeTitle(type: Int): String = when (type) {
     DspNodeTypeId.REVERB -> stringResource(R.string.processing_node_reverb)
     DspNodeTypeId.TUBE_WARMTH -> stringResource(R.string.processing_node_tube_warmth)
     DspNodeTypeId.LIMITER -> stringResource(R.string.processing_node_limiter_short)
+    DspNodeTypeId.LOUDNESS_NORM -> stringResource(R.string.processing_node_loudness_norm_short)
+    DspNodeTypeId.REPLAYGAIN -> stringResource(R.string.processing_node_replaygain)
     else -> stringResource(R.string.processing_node_generic)
 }
 
@@ -1702,5 +1789,15 @@ private fun nodeSummary(n: DspNodeDto): String = when (n.type) {
         n.p0,
         if (n.p2 >= 0.5f) "Soft-knee" else "Hard"
     )
+    DspNodeTypeId.LOUDNESS_NORM -> stringResource(
+        R.string.processing_summary_loudness_norm,
+        n.p0.coerceIn(-24f, -6f),
+        n.p1.coerceIn(0f, 18f)
+    )
+    DspNodeTypeId.REPLAYGAIN -> stringResource(
+        R.string.processing_summary_replaygain,
+        stringResource(if (n.p0 >= 0.5f) R.string.processing_rg_album else R.string.processing_rg_track),
+        n.p1.coerceIn(-15f, 15f)
+    ) + if (n.p2 >= 0.5f) " · Anti-clip" else ""
     else -> ""
 }

@@ -4,6 +4,7 @@
 #include <memory>
 #include <vector>
 #include "config.h"
+#include "DspChain.h"
 
 extern "C" {
 #include <libavformat/avformat.h>
@@ -31,6 +32,7 @@ public:
     static bool isNetworkUrl(const std::string& filepath);
 
     AudioStreamInfo getStreamInfo() const;
+    ReplayGainTags getReplayGain() const { return replayGain_; }
     bool isNetworkStream() const { return isNetworkStream_; }
     bool isLiveStream() const { return isLiveStream_; }
 
@@ -66,6 +68,7 @@ private:
     std::string lastMetaArtist_;
 
     AudioStreamInfo streamInfo_{};
+    ReplayGainTags replayGain_{};
     int64_t currentPts_ = 0;
 
     // FIX: tracks whether we've sent the EOF flush packet (avcodec_send_packet with

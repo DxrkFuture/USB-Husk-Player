@@ -1,4 +1,5 @@
 #include "AudioDecoder.h"
+#include "AudioMetadata.h"
 #include "StreamBridgeJni.h"
 #include <algorithm>
 #include <cctype>
@@ -234,6 +235,8 @@ bool AudioDecoder::openFile(const std::string& filepath) {
     if (isNetworkStream_) {
         checkAndEmitStreamMetadata();
     }
+    replayGain_ = AudioMetadataScanner::extractReplayGainFromFormat(
+            formatCtx_, audioStreamIndex_, net ? "" : filepath);
 
     LOGI("Stream opened: %s, net=%d, live=%d, rate=%d, channels=%d, format=%d, bitDepth=%d (raw=%d)",
          redact_url_for_log(filepath).c_str(), net ? 1 : 0, isLiveStream_ ? 1 : 0, streamInfo_.sampleRate,
@@ -278,6 +281,7 @@ void AudioDecoder::close() {
     eofSent_ = false;
     isNetworkStream_ = false;
     isLiveStream_ = false;
+    replayGain_ = {};
     lastMetaTitle_.clear();
     lastMetaArtist_.clear();
 }

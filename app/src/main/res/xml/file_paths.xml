@@ -2,4 +2,5 @@
 <paths>
     <external-files-path name="external_files_app" path="." />
     <external-path name="external_storage" path="." />
+    <cache-path name="updates" path="updates/" />
 </paths>

@@ -42,6 +42,8 @@ object DspNodeTypeId {
     const val REVERB          = 7
     const val TUBE_WARMTH     = 8
     const val LIMITER         = 9
+    const val LOUDNESS_NORM   = 10
+    const val REPLAYGAIN      = 11
 }
 
 @Keep
@@ -102,6 +104,8 @@ object DspChainManager {
         DspNodeTypeId.REVERB          -> DspNodeDto(nextNodeId(), type, p0 = 0.45f, p1 = 0.50f, p2 = 0.22f)
         DspNodeTypeId.TUBE_WARMTH     -> DspNodeDto(nextNodeId(), type, p0 = 0.35f, p1 = 0.55f)
         DspNodeTypeId.LIMITER         -> DspNodeDto(nextNodeId(), type, p0 = -0.5f, p1 = 80f, p2 = 1f)
+        DspNodeTypeId.LOUDNESS_NORM   -> DspNodeDto(nextNodeId(), type, p0 = -14f, p1 = 9f, p2 = 0.5f)
+        DspNodeTypeId.REPLAYGAIN      -> DspNodeDto(nextNodeId(), type, p0 = 0f, p1 = 0f, p2 = 1f)
         else                          -> DspNodeDto(nextNodeId(), type)
     }
 

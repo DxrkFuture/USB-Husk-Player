@@ -28,8 +28,22 @@ enum class DspNodeType : int {
     STEREO_STAGE    = 5, // p[0]: width [0..2], p[1]: monoBelowHz [0..400], p[2]: balance [-1..+1], p[3]: mono (0/1)
     CROSSFEED       = 6, // p[0]: level [0..1]
     REVERB          = 7, // p[0]: roomSize [0..1], p[1]: damping [0..1], p[2]: wet [0..1]
-    TUBE_WARMTH     = 8, // p[0]: drive [0..1], p[1]: mix [0..1]
-    LIMITER         = 9  // p[0]: thresholdDb [-18..0], p[1]: releaseMs [10..500], p[2]: softKnee (0/1)
+    TUBE_WARMTH     = 8,  // p[0]: drive [0..1], p[1]: mix [0..1]
+    LIMITER         = 9,  // p[0]: thresholdDb [-18..0], p[1]: releaseMs [10..500], p[2]: softKnee (0/1)
+    LOUDNESS_NORM   = 10, // p[0]: targetDb [-24..-6], p[1]: maxBoostDb [0..18], p[2]: speed [0..1]
+    REPLAYGAIN      = 11  // p[0]: mode (0=track, 1=album), p[1]: preampDb [-15..+15], p[2]: preventClipping (0/1)
+};
+
+struct ReplayGainTags {
+    bool  hasTrackGain = false;
+    float trackGainDb  = 0.0f;
+    bool  hasTrackPeak = false;
+    float trackPeak    = 1.0f;
+
+    bool  hasAlbumGain = false;
+    float albumGainDb  = 0.0f;
+    bool  hasAlbumPeak = false;
+    float albumPeak    = 1.0f;
 };
 
 struct DspNodeConfig {
@@ -43,12 +57,16 @@ struct DspNodeConfig {
     // Только для PARAMETRIC_EQ
     std::string               eqProfileName;
     std::vector<EqBandConfig> eqBands;
+
+    // Только для REPLAYGAIN
+    ReplayGainTags            replayGain;
 };
 
 struct DspChainConfig {
     bool                       active        = false; // true = используется цепочка вместо legacy DspConfig
     bool                       masterEnabled = true;
     std::vector<DspNodeConfig> nodes;
+    ReplayGainTags             replayGain;
 
     bool hasActiveNodes() const {
         if (!masterEnabled) return false;

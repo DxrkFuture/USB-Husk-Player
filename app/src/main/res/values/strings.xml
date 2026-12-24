@@ -313,6 +313,13 @@
     <string name="processing_limiter_release">Release</string>
     <string name="processing_ms_int">%1$d ms</string>
     <string name="processing_limiter_soft_knee">Soft clipper (Soft-knee)</string>
+    <string name="processing_norm_target">Target loudness</string>
+    <string name="processing_norm_max_boost">Max boost</string>
+    <string name="processing_norm_speed">Response speed</string>
+    <string name="processing_rg_mode">Mode</string>
+    <string name="processing_rg_track">Track</string>
+    <string name="processing_rg_album">Album</string>
+    <string name="processing_rg_prevent_clipping">Prevent clipping by peak</string>
     <string name="processing_eq_empty">No saved EQ profiles. Create or load headphones in AutoEQ.</string>
     <string name="processing_eq_profile_label">EQ / AutoEQ profile</string>
     <string name="processing_open_autoeq">Open AutoEQ &amp; band editor</string>
@@ -345,6 +352,11 @@
     <string name="processing_node_limiter">Limiter / Soft-Clipper</string>
     <string name="processing_node_limiter_short">Limiter</string>
     <string name="processing_desc_limiter">Clipping protection and smooth peak control</string>
+    <string name="processing_node_loudness_norm">Volume Normalization (Auto Gain)</string>
+    <string name="processing_node_loudness_norm_short">Normalization</string>
+    <string name="processing_desc_loudness_norm">Real-time loudness leveling for tracks &amp; radio with anti-clipping</string>
+    <string name="processing_node_replaygain">ReplayGain</string>
+    <string name="processing_desc_replaygain">Tag-based level normalization (Track / Album) with peak clipping protection</string>
     <string name="processing_node_generic">Effect</string>
     <string name="processing_summary_harmonic_bass">Depth %1$d%% · &lt;%2$d Hz</string>
     <string name="processing_summary_speaker_clarity">Mid %1$d%% · Air %2$d%%</string>
@@ -355,6 +367,8 @@
     <string name="processing_summary_reverb">Room %1$d%% · Wet %2$d%%</string>
     <string name="processing_summary_tube">Drive %1$d%% · Mix %2$d%%</string>
     <string name="processing_summary_limiter">%1$.1f dB · %2$s</string>
+    <string name="processing_summary_loudness_norm">Target %1$.1f dB · +%2$.0f dB</string>
+    <string name="processing_summary_replaygain">%1$s · %2$+.1f dB</string>
     <string name="processing_presets_sheet_title">Chain presets</string>
     <string name="processing_presets_defaults">Defaults</string>
     <string name="processing_presets_new">New</string>
@@ -675,6 +689,32 @@
     <string name="about_license_desc">USB Husk Player is an audio player with direct USB DAC output bypassing the Android system mixer.</string>
     <string name="about_license_libs_header">Open-source libraries used:</string>
     <string name="about_license_libs_body">• FFmpeg (LGPL 2.1+) — decoding and libswresample\n• libusb 1.0 (LGPL 2.1+) — direct isochronous USB Audio output\n• TagLib (LGPL / MPL) — metadata and cover art reading</string>
+    <string name="about_updates_section">Updates &amp; Changelog</string>
+    <string name="about_update_check_title">Check for updates</string>
+    <string name="about_update_installed_sub">Installed v%1$s (build %2$d)</string>
+    <string name="about_update_checking_sub">Checking GitHub releases…</string>
+    <string name="about_update_uptodate_sub">You have the latest version (%1$s, build %2$d)</string>
+    <string name="about_update_available_title">Update available: v%1$s</string>
+    <string name="about_update_available_sub">Ready to download%1$s</string>
+    <string name="about_update_download_btn">Download</string>
+    <string name="about_update_open_release_btn">Open</string>
+    <string name="about_update_downloading_title">Downloading v%1$s…</string>
+    <string name="about_update_ready_title">Update v%1$s downloaded</string>
+    <string name="about_update_ready_sub">Tap Update to install the package</string>
+    <string name="about_update_install_btn">Update</string>
+    <string name="about_update_error_title">Update check failed</string>
+    <string name="about_update_file_missing">Downloaded APK file not found</string>
+    <string name="about_update_install_permission_hint">Allow installing apps from this source, then tap Update again</string>
+    <string name="about_changelog_title">Changelog</string>
+    <string name="about_changelog_sub_current">Current version %1$s</string>
+    <string name="about_changelog_sub_newer">New version %1$s available — tap to see changes</string>
+    <string name="about_changelog_tab_now">Now</string>
+    <string name="about_changelog_tab_all">All versions</string>
+    <string name="about_changelog_badge_new">Next version</string>
+    <string name="about_changelog_badge_current">Installed</string>
+    <string name="about_changelog_current_missing">Release notes for v%1$s have not been published in CHANGELOG.md yet.</string>
+    <string name="about_changelog_next_hint">Newer version %1$s is available — check the “All versions” tab</string>
+    <string name="about_changelog_whats_new">What\'s new</string>
 
     <!-- Settings: Debug -->
     <string name="debug_enable_title">Enable debug logging</string>
@@ -707,4 +747,10 @@
     <string name="service_scanner_completed">Scan completed</string>
     <string name="service_scanner_cancelled">Scan cancelled</string>
     <string name="service_scanner_files_subtext">Files: %1$d/%2$d</string>
+    <string name="service_update_channel_name">App Updates</string>
+    <string name="service_update_channel_desc">Notifications for downloading app updates</string>
+    <string name="service_update_downloading_title">Downloading USB Husk Player v%1$s</string>
+    <string name="service_update_ready_title">Update v%1$s ready</string>
+    <string name="service_update_ready_subtitle">Tap to install</string>
+    <string name="service_update_error_title">Update v%1$s failed</string>
 </resources>
