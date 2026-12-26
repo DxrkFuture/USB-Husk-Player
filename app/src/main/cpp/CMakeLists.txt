@@ -9,6 +9,7 @@ set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-z,max-page-size
 set(LIBUSB_INCLUDE_DIR ${CMAKE_SOURCE_DIR}/include/libusb-1.0)
 set(TAGLIB_INCLUDE_DIR ${CMAKE_SOURCE_DIR}/include/taglib)
 set(FFMPEG_INCLUDE_DIR ${CMAKE_SOURCE_DIR}/include/ffmpeg)
+set(EBUR128_DIR ${CMAKE_SOURCE_DIR}/third_party/libebur128)
 
 set(PREBUILT_DIR ${CMAKE_SOURCE_DIR}/../jniLibs/${ANDROID_ABI})
 
@@ -49,14 +50,18 @@ add_library(native-audio SHARED
         AudioFilter.cpp
         DspChain.cpp
         AudioMetadata.cpp
+        ReplayGainAnalyzer.cpp
         UsbAudioDriver.cpp
-        StreamBridgeJni.cpp)
+        StreamBridgeJni.cpp
+        third_party/libebur128/ebur128.c)
 
 target_include_directories(native-audio PRIVATE
         ${LIBUSB_INCLUDE_DIR}
         ${FFMPEG_INCLUDE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${TAGLIB_INCLUDE_DIR})
+        ${TAGLIB_INCLUDE_DIR}
+        ${EBUR128_DIR}/queue
+        ${EBUR128_DIR})
 
 target_link_options(native-audio PRIVATE "-Wl,-z,max-page-size=16384")
 

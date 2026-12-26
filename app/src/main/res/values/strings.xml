@@ -102,6 +102,8 @@
     <!-- Library -->
     <string name="library_title">Library</string>
     <string name="library_tab_tracks">Tracks</string>
+    <string name="library_tab_albums">Albums</string>
+    <string name="library_tab_artists">Artists</string>
     <string name="library_tab_favorites">Favorites</string>
     <string name="library_tab_playlists">Playlists</string>
     <string name="library_tab_folders">Folders</string>
@@ -747,10 +749,25 @@
     <string name="service_scanner_completed">Scan completed</string>
     <string name="service_scanner_cancelled">Scan cancelled</string>
     <string name="service_scanner_files_subtext">Files: %1$d/%2$d</string>
+    <string name="service_scanner_replaygain_progress">Analyzing loudness (ReplayGain): %1$d/%2$d</string>
     <string name="service_update_channel_name">App Updates</string>
     <string name="service_update_channel_desc">Notifications for downloading app updates</string>
     <string name="service_update_downloading_title">Downloading USB Husk Player v%1$s</string>
     <string name="service_update_ready_title">Update v%1$s ready</string>
     <string name="service_update_ready_subtitle">Tap to install</string>
     <string name="service_update_error_title">Update v%1$s failed</string>
+    <string name="usb_dac_detach_action">Detach USB DAC</string>
+    <string name="usb_dac_attach_action">Attach USB DAC</string>
+    <string name="usb_dac_detached_status">Detached — handed to Android system</string>
+    <string name="usb_dac_detached_toast">USB DAC detached and handed to Android</string>
+    <string name="usb_dac_attached_toast">USB DAC attached: %1$s</string>
+    <string name="usb_dac_permission_requested_toast">Confirm USB permission in system dialog</string>
+    <string name="usb_dac_attach_failed_toast">Failed to attach USB DAC</string>
+    <string name="library_no_albums">No albums found</string>
+    <string name="library_no_artists">No artists found</string>
+    <string name="library_back_to_albums">Back to albums</string>
+    <string name="library_back_to_artists">Back to artists</string>
+    <string name="library_album_subtitle">%1$s · %2$d tracks</string>
+    <string name="library_artist_subtitle">%1$d albums · %2$d tracks</string>
+    <string name="player_open_artist">Open artist</string>
 </resources>

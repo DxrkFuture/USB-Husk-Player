@@ -89,6 +89,7 @@ import com.dxrkfuture.usbhuskplayer.Utils.UsbAudioManager
 import com.dxrkfuture.usbhuskplayer.Utils.logDebug
 import com.dxrkfuture.usbhuskplayer.Utils.logError
 import com.dxrkfuture.usbhuskplayer.Utils.ImageUtils
+import com.dxrkfuture.usbhuskplayer.services.LibraryScanScheduler
 import com.dxrkfuture.usbhuskplayer.ui.components.HairlineDivider
 import com.dxrkfuture.usbhuskplayer.ui.theme.AlsaPlayerTheme
 import com.dxrkfuture.usbhuskplayer.ui.theme.CoverPalette
@@ -111,11 +112,15 @@ class MainActivity : AppCompatActivity() {
 
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) {}
+    ) {
+        LibraryScanScheduler.triggerLaunchScanIfNeeded(applicationContext)
+    }
 
     private val requestManageStorageLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) { /* Не открываем системные настройки повторно при отказе */ }
+    ) {
+        LibraryScanScheduler.triggerLaunchScanIfNeeded(applicationContext)
+    }
 
     private var announcedDeviceId: String? = null
 
@@ -173,15 +178,23 @@ class MainActivity : AppCompatActivity() {
 
                     if (granted && device != null) {
                         val deviceId = "usb_${device.vendorId.toString(16)}_${device.productId.toString(16)}"
-                        openUsbAndPrepareNative(device, showToast = true)
+                        val shouldResumePlay = GlobalUtils.pendingPlayAfterUsbPermission
+                        GlobalUtils.pendingPlayAfterUsbPermission = false
+                        GlobalUtils.clearUsbDetachedFlag()
+                        openUsbAndPrepareNative(device, showToast = !shouldResumePlay)
 
                         val currentTrack = PlayerController.currentTrack.value
-                        if (currentTrack != null && !PlayerController.isPlaying.value) {
+                        if (shouldResumePlay && currentTrack != null && !PlayerController.isPlaying.value) {
                             lifecycleScope.launch {
                                 PlayerController.play(currentTrack, deviceId, applicationContext)
                             }
+                        } else {
+                            lifecycleScope.launch(Dispatchers.IO) {
+                                GlobalUtils.attachUsbDac(deviceId, applicationContext)
+                            }
                         }
                     } else {
+                        GlobalUtils.pendingPlayAfterUsbPermission = false
                         logDebug("USB permission denied")
                     }
                 }
@@ -208,10 +221,20 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        openUsbAndPrepareNative(device, showToast = !fromResume || announcedDeviceId == null)
+        if (!fromResume) {
+            GlobalUtils.clearUsbDetachedFlag()
+        }
+        openUsbAndPrepareNative(device, showToast = !fromResume || announcedDeviceId == null, fromResume = fromResume)
     }
 
-    private fun openUsbAndPrepareNative(device: UsbDevice, showToast: Boolean = true) {
+    private fun openUsbAndPrepareNative(
+        device: UsbDevice,
+        showToast: Boolean = true,
+        fromResume: Boolean = false
+    ) {
+        if (fromResume && GlobalUtils.isUsbDetached.value) {
+            return
+        }
         val deviceId = "usb_${device.vendorId.toString(16)}_${device.productId.toString(16)}"
         val locCtx = AppLanguageManager.localizedContext(applicationContext)
         val deviceName = "${device.manufacturerName ?: locCtx.getString(R.string.device_usb_unknown)} ${device.productName ?: locCtx.getString(R.string.device_usb_generic)}".trim()
@@ -292,6 +315,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             GlobalUtils.loadSavedSettings()
         }
+        LibraryScanScheduler.triggerLaunchScanIfNeeded(applicationContext)
         checkPermissions()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

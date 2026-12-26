@@ -1434,14 +1434,14 @@ void UsbAudioEnhancedDriver::mute() {
          fade_samples, ring_ms);
 }
 
-void UsbAudioEnhancedDriver::unmute() {
+bool UsbAudioEnhancedDriver::unmute() {
     if (!running_.load(std::memory_order_relaxed)) {
         LOGW("unmute: not running — starting driver");
         start();
-        return;
+        return running_.load(std::memory_order_relaxed);
     }
 
-    const int max_wait = 35 + in_flight_ms();
+    const int max_wait = 40 + in_flight_ms();
     int waited_ms = 0;
     for (; waited_ms < max_wait; ++waited_ms) {
         if (fade_out_remaining_.load(std::memory_order_relaxed) <= 0) break;
@@ -1452,7 +1452,7 @@ void UsbAudioEnhancedDriver::unmute() {
         if (active_transfers_.load(std::memory_order_acquire) > 0 &&
             !stop_requested_.load(std::memory_order_acquire)) {
             discard_pending_.store(true, std::memory_order_release);
-            const int flush_wait_ms = std::max(20, in_flight_ms() + 20);
+            const int flush_wait_ms = std::max(150, in_flight_ms() + 80);
             for (int w = 0; w < flush_wait_ms; ++w) {
                 if (!discard_pending_.load(std::memory_order_acquire) ||
                     !running_.load(std::memory_order_acquire) ||
@@ -1461,9 +1461,14 @@ void UsbAudioEnhancedDriver::unmute() {
                 }
                 sleep_ms(1);
             }
-            if (discard_pending_.exchange(false, std::memory_order_acq_rel) &&
-                active_transfers_.load(std::memory_order_acquire) == 0) {
-                ring_buf_->reset();
+            if (discard_pending_.load(std::memory_order_acquire)) {
+                if (active_transfers_.load(std::memory_order_acquire) == 0) {
+                    discard_pending_.store(false, std::memory_order_release);
+                    ring_buf_->reset();
+                } else {
+                    LOGW("unmute: timed out waiting for transfer callback to flush ring buffer — forcing pipe restart");
+                    return false;
+                }
             }
         } else {
             ring_buf_->reset();
@@ -1486,6 +1491,7 @@ void UsbAudioEnhancedDriver::unmute() {
     arm_prebuffer(std::max(20, prebuffer_ms_ > 40 ? prebuffer_ms_ : 20));
 
     LOGI("unmute: ready for new audio, ISO pipeline active");
+    return true;
 }
 
 void UsbAudioEnhancedDriver::drain_and_mute() {
@@ -1580,6 +1586,9 @@ void UsbAudioEnhancedDriver::stop() {
     fade_in_total_.store(0, std::memory_order_relaxed);
     fade_out_remaining_.store(0, std::memory_order_relaxed);
     fade_out_total_.store(0, std::memory_order_relaxed);
+    if (ring_buf_ && active_transfers_.load(std::memory_order_acquire) == 0) {
+        ring_buf_->reset();
+    }
 }
 
 size_t UsbAudioEnhancedDriver::push_audio(const uint8_t* data, size_t size) {

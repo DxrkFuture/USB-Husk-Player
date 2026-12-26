@@ -85,6 +85,11 @@
             android:exported="false"
             android:foregroundServiceType="mediaProcessing" />
         <service
+            android:name=".services.LibraryScanJobService"
+            android:enabled="true"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service
             android:name=".services.AppUpdateService"
             android:enabled="true"
             android:exported="false"

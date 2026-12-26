@@ -88,6 +88,14 @@ class NativeAudioPlayer {
         @JvmStatic external fun nativeHasCoverArt(filePath: String): Boolean
 
         @JvmStatic external fun nativeSetPendingUsbFd(fd: Int)
+        @JvmStatic external fun nativeAttachUsbDac(device: String, fd: Int): Boolean
+        @JvmStatic external fun nativeDetachUsbDac(): Boolean
+        @JvmStatic external fun nativeSetFallbackReplayGain(
+            hasGain: Boolean,
+            trackGainDb: Float,
+            trackPeak: Float
+        )
+        @JvmStatic external fun nativeAnalyzeReplayGain(filePath: String): FloatArray?
     }
 
     private var isInitialized = false

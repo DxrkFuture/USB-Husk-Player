@@ -21,6 +21,7 @@ public:
     int  getVolume(const std::string& device);
 
     bool    open(const AudioOutputConfig& config);
+    bool    attachLibUsbOnly(int vid, int pid, int fd);
     void    close();
     void    stopTransfers();
     ssize_t write(const uint8_t* data, size_t size);
@@ -67,6 +68,7 @@ private:
     std::atomic<bool>       isOpen_{false};
     std::atomic<OutputMode> currentMode_{OutputMode::MODE_LIBUSB};
 
+    bool    ensureLibUsbDriverOpen(int vid, int pid, int fd, bool useAndroidFd);
     bool    openLibUsb();
     void    closeLibUsb();
     ssize_t writeLibUsb(const uint8_t* data, size_t size);
@@ -78,7 +80,7 @@ private:
     void    closeAAudio();
     ssize_t writeAAudio(const uint8_t* data, size_t size);
     void    muteAAudio();
-    void    unmuteAAudio();
+    bool    unmuteAAudio();
     void    drainAndMuteAAudio();
 
     static aaudio_data_callback_result_t aaudioDataCallback(

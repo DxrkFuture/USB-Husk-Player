@@ -586,6 +586,22 @@ object PlayerController {
         }
     }
 
+    suspend fun detachUsbDac(): Boolean = mutex.withLock {
+        if (isPlaying.value) {
+            val currentPos = GlobalUtils.getCurrentPositionMs()
+            pausedTrackPath = _currentTrack.value?.path
+            pausedPositionMs = currentPos
+        }
+        withContext(Dispatchers.IO) { GlobalUtils.detachUsbDac() }
+    }
+
+    suspend fun attachUsbDac(
+        deviceId: String? = null,
+        context: Context
+    ): GlobalUtils.UsbAttachResult = mutex.withLock {
+        withContext(Dispatchers.IO) { GlobalUtils.attachUsbDac(deviceId, context) }
+    }
+
     /**
      * Переключает устройство вывода. Если трек сейчас играет —
      * плавно перезапускает его с текущей позиции на новом устройстве.
@@ -597,6 +613,7 @@ object PlayerController {
         val pos = if (wasPlaying) GlobalUtils.getCurrentPositionMs() else pausedPositionMs
 
         withContext(Dispatchers.IO) { GlobalUtils.stopPlayback() }
+        GlobalUtils.clearUsbDetachedFlag()
         GlobalUtils.updateActiveDeviceId(newDeviceId)
 
         if (wasPlaying && track != null) {
@@ -608,9 +625,14 @@ object PlayerController {
             if (started) {
                 com.dxrkfuture.usbhuskplayer.AudioPlaybackService.bringToForeground(context, track)
             }
-        } else if (track != null) {
-            pausedTrackPath = track.path
-            pausedPositionMs = pos
+        } else {
+            if (track != null) {
+                pausedTrackPath = track.path
+                pausedPositionMs = pos
+            }
+            if (newDeviceId.startsWith("usb_")) {
+                withContext(Dispatchers.IO) { GlobalUtils.attachUsbDac(newDeviceId, context) }
+            }
         }
     }
 
@@ -646,6 +668,10 @@ object PlayerController {
                     metadata = buildMap {
                         entity.artist.takeIf { it.isNotBlank() }?.let { put("artist", it) }
                         entity.album.takeIf { it.isNotBlank() }?.let { put("album", it) }
+                        entity.albumArtist.takeIf { it.isNotBlank() }?.let { put("albumArtist", it) }
+                        if (entity.track > 0) put("track", entity.track.toString())
+                        if (entity.disc > 0) put("disc", entity.disc.toString())
+                        if (entity.year > 0) put("year", entity.year.toString())
                         entity.coverPath?.let { put("coverPath", it) }
                         put("sampleRate", entity.sampleRate.toString())
                         put("bitsPerSample", entity.bitsPerSample.toString())

@@ -201,6 +201,55 @@ libusb_device_handle* AudioOutput::wrapSysDevice(intptr_t fd) {
 // LIBUSB path
 // ─────────────────────────────────────────────────────────────────────────────
 
+bool AudioOutput::ensureLibUsbDriverOpen(int vid, int pid, int fd, bool useAndroidFd) {
+    if (usbContext_ != nullptr &&
+        usbDriver_  != nullptr &&
+        usbDriver_->get_handle() != nullptr) {
+        return true;
+    }
+
+    if (usbContext_ != nullptr || usbDriver_ != nullptr) {
+        LOGE("ensureLibUsbDriverOpen: stale libusb state — forcing full reinit");
+        closeLibUsb();
+    }
+
+    libusb_init_option opts = {};
+    opts.option = LIBUSB_OPTION_NO_DEVICE_DISCOVERY;
+
+    int ret = libusb_init_context(&usbContext_, &opts, 1);
+    if (ret < 0) {
+        LOGE("libusb_init_context failed: %s", libusb_error_name(ret));
+        usbContext_ = nullptr;
+        return false;
+    }
+
+    libusb_set_option(usbContext_, LIBUSB_OPTION_LOG_LEVEL, LIBUSB_LOG_LEVEL_DEBUG);
+    LOGI("libusb initialised with NO_DEVICE_DISCOVERY");
+
+    usbDriver_.reset(new UsbAudioEnhancedDriver());
+
+    bool opened = usbDriver_->open(usbContext_, vid, pid, fd, useAndroidFd);
+    if (!opened) {
+        LOGE("UsbAudioEnhancedDriver::open failed");
+        usbDriver_.reset();
+        libusb_exit(usbContext_);
+        usbContext_ = nullptr;
+        return false;
+    }
+    return true;
+}
+
+bool AudioOutput::attachLibUsbOnly(int vid, int pid, int fd) {
+    if (fd <= 0) return false;
+    closeAAudio();
+    currentMode_.store(OutputMode::MODE_LIBUSB, std::memory_order_release);
+    bool ok = ensureLibUsbDriverOpen(vid, pid, fd, true);
+    if (ok) {
+        LOGI("attachLibUsbOnly: USB DAC claimed via fd=%d (VID=0x%04X PID=0x%04X)", fd, vid, pid);
+    }
+    return ok;
+}
+
 bool AudioOutput::openLibUsb() {
     bool reusingContext = (usbContext_ != nullptr &&
                            usbDriver_  != nullptr &&
@@ -211,44 +260,12 @@ bool AudioOutput::openLibUsb() {
         goto restart_transfers;
     }
 
-    if (usbContext_ != nullptr && usbDriver_ != nullptr && usbDriver_->get_handle() == nullptr) {
-        LOGE("openLibUsb: usbDriver_ alive but handle_ is NULL — forcing full reinit");
-        usbDriver_->close();
-        usbDriver_.reset();
-        libusb_exit(usbContext_);
-        usbContext_ = nullptr;
-    }
-
-    {
-        libusb_init_option opts = {};
-        opts.option = LIBUSB_OPTION_NO_DEVICE_DISCOVERY;
-
-        int ret = libusb_init_context(&usbContext_, &opts, 1);
-        if (ret < 0) {
-            LOGE("libusb_init_context failed: %s", libusb_error_name(ret));
-            usbContext_ = nullptr;
-            return false;
-        }
-
-        libusb_set_option(usbContext_, LIBUSB_OPTION_LOG_LEVEL, LIBUSB_LOG_LEVEL_DEBUG);
-        LOGI("libusb initialised with NO_DEVICE_DISCOVERY");
-
-        usbDriver_.reset(new UsbAudioEnhancedDriver());
-
-        bool opened = usbDriver_->open(
-                usbContext_,
-                config_.usbParams.vid,
-                config_.usbParams.pid,
-                config_.usbParams.fd,
-                config_.usbParams.useAndroidFd);
-
-        if (!opened) {
-            LOGE("UsbAudioEnhancedDriver::open failed");
-            usbDriver_.reset();
-            libusb_exit(usbContext_);
-            usbContext_ = nullptr;
-            return false;
-        }
+    if (!ensureLibUsbDriverOpen(
+            config_.usbParams.vid,
+            config_.usbParams.pid,
+            config_.usbParams.fd,
+            config_.usbParams.useAndroidFd)) {
+        return false;
     }
 
     restart_transfers:
@@ -272,8 +289,11 @@ bool AudioOutput::openLibUsb() {
             LOGI("openLibUsb: pipe already running, format unchanged (alt=%d, %d Hz)",
                  fmt->alt_setting, fmt->sample_rate);
             usbDriver_->setPrebufferMs(config_.prebufferMs > 0 ? config_.prebufferMs : 40);
-            usbDriver_->unmute();
-            return true;
+            if (usbDriver_->unmute()) {
+                return true;
+            }
+            LOGW("openLibUsb: unmute failed/timed out — stopping ISO pipe to guarantee clean ring buffer");
+            usbDriver_->stop();
         }
 
         if (same_format) {
@@ -494,8 +514,10 @@ bool AudioOutput::openAAudio() {
     {
         LOGI("openAAudio: reusing live AAudio stream (%d Hz, %dch)",
              aaudioFormat_.sample_rate, reqCh);
-        unmuteAAudio();
-        return true;
+        if (unmuteAAudio()) {
+            return true;
+        }
+        LOGW("openAAudio: unmute/flush timed out — recreating AAudio stream to guarantee clean buffer");
     }
 
     closeAAudio();
@@ -592,8 +614,8 @@ void AudioOutput::muteAAudio() {
     aaudioSeekInterrupt_.store(true, std::memory_order_release);
 }
 
-void AudioOutput::unmuteAAudio() {
-    if (!aaudioRunning_.load(std::memory_order_relaxed)) return;
+bool AudioOutput::unmuteAAudio() {
+    if (!aaudioRunning_.load(std::memory_order_relaxed)) return false;
 
     for (int i = 0; i < 40; ++i) {
         if (aaudioFadeOutRemaining_.load(std::memory_order_relaxed) <= 0) break;
@@ -601,13 +623,19 @@ void AudioOutput::unmuteAAudio() {
     }
     // Сбрасываем буфер через SPSC-флаг на стороне аудио-колбэка без мьютекса.
     aaudioFlushPending_.store(true, std::memory_order_release);
-    for (int i = 0; i < 25; ++i) {
-        if (!aaudioFlushPending_.load(std::memory_order_acquire) ||
-            !aaudioRunning_.load(std::memory_order_acquire) ||
-            aaudioDisconnected_.load(std::memory_order_acquire)) {
+    for (int i = 0; i < 150; ++i) {
+        if (!aaudioFlushPending_.load(std::memory_order_acquire)) {
             break;
         }
+        if (!aaudioRunning_.load(std::memory_order_acquire) ||
+            aaudioDisconnected_.load(std::memory_order_acquire)) {
+            return false;
+        }
         aaudio_sleep_ms(1);
+    }
+    if (aaudioFlushPending_.load(std::memory_order_acquire)) {
+        LOGW("unmuteAAudio: timed out waiting for AAudio callback to flush ring buffer");
+        return false;
     }
 
     aaudioFadeOutRemaining_.store(0, std::memory_order_relaxed);
@@ -626,6 +654,7 @@ void AudioOutput::unmuteAAudio() {
     aaudioPrebufferBytes_.store(
             (size_t)std::max(8000, aaudioFormat_.sample_rate) * frameBytes * 20 / 1000,
             std::memory_order_relaxed);
+    return true;
 }
 
 void AudioOutput::drainAndMuteAAudio() {

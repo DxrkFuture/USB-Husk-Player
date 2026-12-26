@@ -193,6 +193,28 @@ class AudioPlaybackService : Service() {
     // Флаг: воспроизведение было активно до LOSS_TRANSIENT.
     // При AUDIOFOCUS_GAIN — возобновляем только если пауза была вынужденной.
     private var pausedForTransientLoss: Boolean = false
+    @Volatile private var detachedUsbForCall: Boolean = false
+    private val audioModeListener: Any? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            AudioManager.OnModeChangedListener { mode ->
+                if (isCallAudioMode(mode)) {
+                    if (GlobalUtils.hasActiveUsbConnection() || GlobalUtils.isPlaying.value) {
+                        if (GlobalUtils.isPlaying.value) {
+                            pausedForTransientLoss = true
+                        }
+                        if (GlobalUtils.hasActiveUsbConnection()) {
+                            detachUsbForIncomingCall()
+                        } else {
+                            handlePause()
+                        }
+                    }
+                } else if (mode == AudioManager.MODE_NORMAL && detachedUsbForCall && !GlobalUtils.isPlaying.value) {
+                    restoreAfterCallIfNeeded()
+                }
+            }
+        } else {
+            null
+        }
 
     // WakeLock для частичного удержания CPU.
     // Indefinite (без таймаута) — освобождаем явно в handleStop() и onDestroy().
@@ -267,8 +289,18 @@ class AudioPlaybackService : Service() {
         if (lastKnownTitle.isEmpty()) lastKnownTitle = defaultTitle
 
         audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (audioModeListener as? AudioManager.OnModeChangedListener)?.let { listener ->
+                audioManager.addOnModeChangedListener(mainExecutor, listener)
+            }
+        }
         createNotificationChannel()
         initMediaSession()
+        GlobalUtils.onUsbConnectionStateChanged = {
+            serviceScope.launch {
+                syncVolumeModeWithDevice()
+            }
+        }
         registerReceiver(
             noisyReceiver,
             android.content.IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
@@ -499,6 +531,12 @@ class AudioPlaybackService : Service() {
         mediaSession.release()
         GlobalUtils.onPlaybackCompleted = null
         GlobalUtils.onPlaybackStateSync = null
+        GlobalUtils.onUsbConnectionStateChanged = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (audioModeListener as? AudioManager.OnModeChangedListener)?.let { listener ->
+                audioManager.removeOnModeChangedListener(listener)
+            }
+        }
         try { unregisterReceiver(noisyReceiver) } catch (_: Exception) {}
 
         // stopPlayback запускаем на отдельном scope, т.к. serviceScope будет cancelled.
@@ -637,8 +675,47 @@ class AudioPlaybackService : Service() {
         }
     }
 
+    private fun isCallAudioMode(mode: Int): Boolean =
+        mode == AudioManager.MODE_RINGTONE ||
+            mode == AudioManager.MODE_IN_CALL ||
+            mode == AudioManager.MODE_IN_COMMUNICATION
+
+    private fun detachUsbForIncomingCall() {
+        if (GlobalUtils.hasActiveUsbConnection()) {
+            detachedUsbForCall = true
+            serviceScope.launch {
+                Log.d(TAG, "Incoming call / transient loss — detaching USB DAC for Android system")
+                PlayerController.detachUsbDac()
+                syncVolumeModeWithDevice()
+            }
+        } else if (GlobalUtils.isPlaying.value) {
+            handlePause()
+        }
+    }
+
+    private fun restoreAfterCallIfNeeded() {
+        val resumePlay = pausedForTransientLoss
+        val restoreUsb = detachedUsbForCall
+        pausedForTransientLoss = false
+        detachedUsbForCall = false
+        if (!resumePlay && !restoreUsb) return
+
+        val deviceId = GlobalUtils.getCurrentDeviceId() ?: return
+        serviceScope.launch {
+            if (resumePlay) {
+                if (!GlobalUtils.isPlaying.value) {
+                    PlayerController.togglePlayPause(deviceId, applicationContext)
+                }
+            } else if (restoreUsb && deviceId.startsWith("usb_") && !GlobalUtils.hasActiveUsbConnection()) {
+                PlayerController.attachUsbDac(deviceId, applicationContext)
+            }
+            syncVolumeModeWithDevice()
+        }
+    }
+
     private fun syncVolumeModeWithDevice() {
-        val isUsb = GlobalUtils.getCurrentDeviceId()?.startsWith("usb_") == true
+        val isUsb = GlobalUtils.getCurrentDeviceId()?.startsWith("usb_") == true &&
+            !GlobalUtils.isUsbDetached.value
         if (lastIsUsbMode == isUsb) return
         val wasInitialized = (lastIsUsbMode != null)
         lastIsUsbMode = isUsb
@@ -661,17 +738,23 @@ class AudioPlaybackService : Service() {
     }
 
     private fun onAudioFocusChanged(focusChange: Int) {
-        val isUsb = GlobalUtils.getCurrentDeviceId()?.startsWith("usb_") == true
+        val isUsb = GlobalUtils.getCurrentDeviceId()?.startsWith("usb_") == true &&
+            !GlobalUtils.isUsbDetached.value
         when (focusChange) {
             AudioManager.AUDIOFOCUS_LOSS -> {
                 Log.d(TAG, "AudioFocus LOSS — stopping and releasing output device")
                 hasAudioFocus = false
                 pausedForTransientLoss = false
+                detachedUsbForCall = false
                 handleStop()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 if (GlobalUtils.isPlaying.value) {
                     pausedForTransientLoss = true
+                }
+                if (GlobalUtils.hasActiveUsbConnection() || (isUsb && isCallAudioMode(audioManager.mode))) {
+                    detachUsbForIncomingCall()
+                } else if (pausedForTransientLoss) {
                     handlePause()
                 }
             }
@@ -689,15 +772,7 @@ class AudioPlaybackService : Service() {
                     isDucked = false
                     NativeAudioPlayer.nativeSetFilterVolume(volumeBeforeDuck)
                 }
-                if (pausedForTransientLoss) {
-                    pausedForTransientLoss = false
-                    val deviceId = GlobalUtils.getCurrentDeviceId() ?: return
-                    serviceScope.launch {
-                        if (!GlobalUtils.isPlaying.value) {
-                            PlayerController.togglePlayPause(deviceId, applicationContext)
-                        }
-                    }
-                }
+                restoreAfterCallIfNeeded()
             }
         }
     }

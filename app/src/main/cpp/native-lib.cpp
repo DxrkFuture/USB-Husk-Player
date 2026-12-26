@@ -7,11 +7,13 @@
 #include <sys/stat.h>
 #include <fstream>
 #include <cstring>
+#include <cmath>
 #include <algorithm>
 #include "AudioDecoder.h"
 #include "AudioOutput.h"
 #include "AudioFilter.h"
 #include "AudioMetadata.h"
+#include "ReplayGainAnalyzer.h"
 #include "StreamBridgeJni.h"
 #include "config.h"
 
@@ -146,6 +148,7 @@ std::atomic<int> g_buffer_ms{0};
 static std::mutex g_dsp_mutex;
 static DspConfig      g_dsp_config;
 static DspChainConfig g_dsp_chain;
+static ReplayGainTags g_fallback_replay_gain;
 static std::map<int64_t, std::pair<std::string, std::vector<EqBandConfig>>> g_eq_node_bands;
 
 static void apply_dsp_to_active_filter() {
@@ -320,6 +323,116 @@ Java_com_dxrkfuture_usbhuskplayer_Utils_NativeAudioPlayer_nativeSetPendingUsbFd(
         JNIEnv* /*env*/, jclass /*clazz*/, jint fd) {
     g_pendingUsbFd.store((int)fd, std::memory_order_release);
     LOGD("nativeSetPendingUsbFd: fd=%d", (int)fd);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_dxrkfuture_usbhuskplayer_Utils_NativeAudioPlayer_nativeAttachUsbDac(
+        JNIEnv* env, jclass /*clazz*/, jstring jDevice, jint fd) {
+    if (!jDevice || fd <= 0) return JNI_FALSE;
+    const char* device = env->GetStringUTFChars(jDevice, nullptr);
+    if (!device) return JNI_FALSE;
+
+    unsigned int vid = 0, pid = 0;
+    if (sscanf(device, "usb_%x_%x", &vid, &pid) != 2) {
+        vid = 0x1234;
+        pid = 0x5678;
+    }
+    env->ReleaseStringUTFChars(jDevice, device);
+
+    std::lock_guard<std::mutex> _lock(g_native_mutex);
+    if (!g_output) {
+        g_output = std::make_shared<AudioOutput>();
+    }
+    bool ok = g_output->attachLibUsbOnly(static_cast<int>(vid), static_cast<int>(pid), (int)fd);
+    if (!ok) {
+        g_output->close();
+        g_output.reset();
+        return JNI_FALSE;
+    }
+    g_pendingUsbFd.store((int)fd, std::memory_order_release);
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_dxrkfuture_usbhuskplayer_Utils_NativeAudioPlayer_nativeDetachUsbDac(
+        JNIEnv* /*env*/, jclass /*clazz*/) {
+    g_stop_requested.store(true, std::memory_order_relaxed);
+    g_seek_requested.store(false, std::memory_order_relaxed);
+    g_pendingUsbFd.store(-1, std::memory_order_release);
+
+    std::lock_guard<std::mutex> _lock(g_native_mutex);
+    if (g_output) {
+        g_output->close();
+        g_output.reset();
+    }
+    if (g_decoder) {
+        g_decoder->close();
+        g_decoder.reset();
+    }
+    if (g_filter) {
+        g_filter.reset();
+    }
+    {
+        std::lock_guard<std::mutex> dl(g_dsp_mutex);
+        g_dsp_chain.replayGain = ReplayGainTags{};
+        g_fallback_replay_gain = ReplayGainTags{};
+    }
+    g_currentFilePath.clear();
+    LOGI("nativeDetachUsbDac: USB DAC released back to kernel");
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_dxrkfuture_usbhuskplayer_Utils_NativeAudioPlayer_nativeSetFallbackReplayGain(
+        JNIEnv* /*env*/, jclass /*clazz*/,
+        jboolean hasGain, jfloat trackGainDb, jfloat trackPeak) {
+    {
+        std::lock_guard<std::mutex> dl(g_dsp_mutex);
+        ReplayGainTags fb;
+        if (hasGain == JNI_TRUE && std::isfinite(trackGainDb)) {
+            fb.hasTrackGain = true;
+            fb.trackGainDb  = (float)trackGainDb;
+            if (std::isfinite(trackPeak) && trackPeak > 0.0f) {
+                fb.hasTrackPeak = true;
+                fb.trackPeak    = (float)trackPeak;
+            }
+        }
+        g_fallback_replay_gain = fb;
+        if (fb.hasTrackGain && !g_dsp_chain.replayGain.hasTrackGain) {
+            g_dsp_chain.replayGain.hasTrackGain = true;
+            g_dsp_chain.replayGain.trackGainDb  = fb.trackGainDb;
+            if (fb.hasTrackPeak && !g_dsp_chain.replayGain.hasTrackPeak) {
+                g_dsp_chain.replayGain.hasTrackPeak = true;
+                g_dsp_chain.replayGain.trackPeak    = fb.trackPeak;
+            }
+        }
+    }
+    apply_dsp_to_active_filter();
+}
+
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_dxrkfuture_usbhuskplayer_Utils_NativeAudioPlayer_nativeAnalyzeReplayGain(
+        JNIEnv* env, jclass /*clazz*/, jstring jFilePath) {
+    if (!jFilePath) return nullptr;
+    const char* filepath = env->GetStringUTFChars(jFilePath, nullptr);
+    if (!filepath) return nullptr;
+
+    ReplayGainAnalysisResult analysis = ReplayGainAnalyzer::analyzeFile(filepath);
+    env->ReleaseStringUTFChars(jFilePath, filepath);
+
+    if (!analysis.valid) {
+        return nullptr;
+    }
+
+    jfloatArray arr = env->NewFloatArray(3);
+    if (!arr) return nullptr;
+    jfloat values[3] = {
+        analysis.trackGainDb,
+        analysis.trackPeak,
+        analysis.integratedLufs
+    };
+    env->SetFloatArrayRegion(arr, 0, 3, values);
+    return arr;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -549,7 +662,16 @@ Java_com_dxrkfuture_usbhuskplayer_Utils_NativeAudioPlayer_nativeInit(
         DspChainConfig chainCopy;
         {
             std::lock_guard<std::mutex> dl(g_dsp_mutex);
-            g_dsp_chain.replayGain = g_decoder->getReplayGain();
+            ReplayGainTags rg = g_decoder->getReplayGain();
+            if (!rg.hasTrackGain && g_fallback_replay_gain.hasTrackGain) {
+                rg.hasTrackGain = true;
+                rg.trackGainDb  = g_fallback_replay_gain.trackGainDb;
+            }
+            if (!rg.hasTrackPeak && g_fallback_replay_gain.hasTrackPeak && g_fallback_replay_gain.trackPeak > 0.0f) {
+                rg.hasTrackPeak = true;
+                rg.trackPeak    = g_fallback_replay_gain.trackPeak;
+            }
+            g_dsp_chain.replayGain = rg;
             cfgCopy   = g_dsp_config;
             chainCopy = g_dsp_chain;
         }
@@ -805,6 +927,7 @@ Java_com_dxrkfuture_usbhuskplayer_Utils_NativeAudioPlayer_nativeCleanup(
     {
         std::lock_guard<std::mutex> dl(g_dsp_mutex);
         g_dsp_chain.replayGain = ReplayGainTags{};
+        g_fallback_replay_gain = ReplayGainTags{};
     }
 
     g_currentFilePath.clear();

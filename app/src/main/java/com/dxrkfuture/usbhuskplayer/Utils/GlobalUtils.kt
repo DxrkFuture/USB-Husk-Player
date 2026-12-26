@@ -90,10 +90,15 @@ object GlobalUtils {
     private val _selectedDeviceId = MutableStateFlow<String>("")
     val selectedDeviceId: StateFlow<String> = _selectedDeviceId.asStateFlow()
 
+    private val _isUsbDetached = MutableStateFlow(false)
+    val isUsbDetached: StateFlow<Boolean> = _isUsbDetached.asStateFlow()
+
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
     @Volatile var onPlaybackCompleted: (() -> Unit)? = null
+    @Volatile var onUsbConnectionStateChanged: (() -> Unit)? = null
+    @Volatile var pendingPlayAfterUsbPermission: Boolean = false
 
     /**
      * Fired whenever playback position/state must be pushed to the system
@@ -118,6 +123,10 @@ object GlobalUtils {
     private const val DB_INSERT_BATCH_SIZE = 32
     private const val PROGRESS_THROTTLE_MS = 35L // ~28 обновлений/сек — плавно в реальном времени
     const val SYSTEM_AUDIO_DEVICE_ID = "android_system"
+
+    private val librarySyncMutex = Mutex()
+
+    fun isLibrarySyncInProgress(): Boolean = librarySyncMutex.isLocked
 
     private var currentVolumePercent: Int = 80
 
@@ -169,6 +178,7 @@ object GlobalUtils {
 
     fun resetRuntimeState() {
         _selectedDeviceId.value = ""
+        _isUsbDetached.value = false
         activeUsbDeviceId = null
         currentPlaybackState = null
         playbackStartPositionMs = 0L
@@ -489,6 +499,117 @@ object GlobalUtils {
         }
     }
 
+    /**
+     * Анализирует громкость (libebur128) для новых или изменённых локальных треков,
+     * у которых ещё нет сохранённого значения ReplayGain в БД, без модификации файлов.
+     */
+    suspend fun analyzePendingReplayGain(
+        allowedPaths: Set<String>? = null,
+        onProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
+        coroutineScope: CoroutineScope? = null
+    ) = withContext(Dispatchers.IO) {
+        if (!::database.isInitialized) return@withContext
+        val missingPaths = database.audioMetadataDao().getPathsMissingReplayGain()
+        val pendingPaths = ReplayGainUtils.filterPendingAnalysisPaths(missingPaths, allowedPaths)
+        val total = pendingPaths.size
+        if (total == 0) return@withContext
+
+        onProgress(0, total)
+        val processedCount = AtomicInteger(0)
+        val lastEmitTimeMs = AtomicLong(0L)
+        val semaphore = Semaphore(2)
+        val dao = database.audioMetadataDao()
+
+        kotlinx.coroutines.coroutineScope {
+            pendingPaths.map { path ->
+                async(Dispatchers.IO) {
+                    if (!isActive || coroutineScope?.isActive == false) return@async
+                    semaphore.withPermit {
+                        if (!isActive || coroutineScope?.isActive == false) return@withPermit
+                        try {
+                            val file = File(path)
+                            if (file.exists() && file.isFile && file.canRead() && file.length() > 0L) {
+                                val analyzed = ReplayGainUtils.parseNativeAnalysis(
+                                    NativeAudioPlayer.nativeAnalyzeReplayGain(path)
+                                )
+                                if (analyzed != null) {
+                                    dao.updateReplayGain(
+                                        path = path,
+                                        gainDb = analyzed.gainDb,
+                                        peak = analyzed.peak,
+                                        lufs = analyzed.lufs
+                                    )
+                                    metadataCache.remove(path)
+                                    if (currentPlaybackState?.currentFilePath == path) {
+                                        NativeAudioPlayer.nativeSetFallbackReplayGain(
+                                            hasGain = true,
+                                            trackGainDb = analyzed.gainDb,
+                                            trackPeak = analyzed.peak
+                                        )
+                                    }
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            logError("ReplayGain analysis failed for: $path", e)
+                        } finally {
+                            val cur = processedCount.incrementAndGet()
+                            val now = SystemClock.elapsedRealtime()
+                            val prev = lastEmitTimeMs.get()
+                            if (cur == total ||
+                                (now - prev >= PROGRESS_THROTTLE_MS && lastEmitTimeMs.compareAndSet(prev, now))
+                            ) {
+                                onProgress(cur, total)
+                            }
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        logDebug("ReplayGain (libebur128) analyzed: $total tracks")
+    }
+
+    /**
+     * Полный цикл синхронизации медиатеки: поиск новых/изменённых файлов, очистка
+     * отсутствующих, обновление состояния плеера и фоновый расчёт ReplayGain в БД.
+     */
+    suspend fun syncMusicFoldersWithReplayGain(
+        context: Context,
+        musicFolders: List<String>,
+        onMetadataProgress: (current: Int, total: Int, currentFolder: String) -> Unit = { _, _, _ -> },
+        onReplayGainProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
+        coroutineScope: CoroutineScope? = null
+    ) = librarySyncMutex.withLock {
+        val cleanFolders = musicFolders.filter { it.isNotBlank() }.distinct()
+        if (cleanFolders.isEmpty()) return@withLock
+
+        val scannedPaths = scanMusicLibraries(
+            musicFolders = cleanFolders,
+            onProgress = onMetadataProgress,
+            coroutineScope = coroutineScope
+        )
+        cleanupOrphanedTracks(scannedPaths)
+        cleanupOrphanedCovers()
+        PlayerController.restoreFromDb(context.applicationContext, forceRefresh = true)
+
+        analyzePendingReplayGain(
+            allowedPaths = scannedPaths.toHashSet(),
+            onProgress = onReplayGainProgress,
+            coroutineScope = coroutineScope
+        )
+    }
+
+    suspend fun syncSavedLibraries(context: Context) {
+        val appCtx = context.applicationContext
+        if (!::database.isInitialized) initDatabase(appCtx)
+        val folders = withContext(Dispatchers.IO) {
+            database.musicFolderDao().getAll().map { it.path }.filter { it.isNotBlank() }
+        }
+        if (folders.isEmpty()) return
+        syncMusicFoldersWithReplayGain(appCtx, folders)
+    }
+
     private data class BasicAudioMetadata(
         val title: String? = null,
         val artist: String? = null,
@@ -765,6 +886,7 @@ object GlobalUtils {
 
             var openedNewUsb = false
             if (targetDeviceId.startsWith("usb_")) {
+                _isUsbDetached.value = false
                 val usbDevice = usbManager.deviceList.values.find {
                     "usb_${it.vendorId.toString(16)}_${it.productId.toString(16)}" == targetDeviceId
                 }
@@ -785,9 +907,11 @@ object GlobalUtils {
 
                     if (!usbManager.hasPermission(usbDevice)) {
                         logDebug("No USB permission, requesting for: ${usbDevice.deviceName}")
+                        pendingPlayAfterUsbPermission = true
                         UsbAudioManager.requestPermission(usbDevice, appContext)
                         return@withLock false
                     }
+                    pendingPlayAfterUsbPermission = false
 
                     val connection = if (activeUsbConnection != null && activeUsbDeviceId == targetDeviceId) {
                         activeUsbConnection!!
@@ -829,11 +953,21 @@ object GlobalUtils {
                     try { NativeAudioPlayer.nativeCleanup() } catch (_: Exception) {}
                     closeActiveUsbConnection()
                 }
+                _isUsbDetached.value = false
                 updateActiveDeviceId(SYSTEM_AUDIO_DEVICE_ID)
                 if (nativePlayer == null) nativePlayer = NativeAudioPlayer()
             }
 
             val isNetStream = com.dxrkfuture.usbhuskplayer.streaming.isNetworkStreamUrl(audioFile.path)
+            val fallbackGain = metadata.replayGainDb
+            val fallbackPeak = metadata.replayGainPeak
+            val hasFallbackGain = !isNetStream && fallbackGain != null && fallbackGain.isFinite()
+            NativeAudioPlayer.nativeSetFallbackReplayGain(
+                hasGain = hasFallbackGain,
+                trackGainDb = if (hasFallbackGain) fallbackGain!! else 0f,
+                trackPeak = if (hasFallbackGain && fallbackPeak != null && fallbackPeak.isFinite()) fallbackPeak else 0f
+            )
+
             val reqStartPos = if (isNetStream && (metadata.duration <= 0L || audioFile.metadata["isLiveStream"] == "true")) {
                 0L
             } else {
@@ -1065,6 +1199,127 @@ object GlobalUtils {
         activeUsbDeviceId = null
     }
 
+    enum class UsbAttachResult {
+        ATTACHED,
+        PERMISSION_REQUESTED,
+        NOT_CONNECTED,
+        FAILED
+    }
+
+    fun hasActiveUsbConnection(): Boolean =
+        activeUsbConnection != null && activeUsbDeviceId?.startsWith("usb_") == true
+
+    fun clearUsbDetachedFlag() {
+        _isUsbDetached.value = false
+    }
+
+    /**
+     * Программно отсоединяет USB ЦАП от libusb и возвращает его ядерному драйверу
+     * snd-usb-audio, чтобы система Android (звонки и другие приложения) могла
+     * использовать ЦАП без физического переподключения кабеля.
+     */
+    suspend fun detachUsbDac(): Boolean = withContext(Dispatchers.IO) {
+        playbackMutex.withLock {
+            try {
+                logDebug("=== DETACH USB DAC TO SYSTEM ===")
+                if (playbackJob?.isActive == true || isPlaying.value) {
+                    val pausePositionMs = getCurrentPositionMs()
+                    stopPlaybackInternal()
+                    playbackStartPositionMs = pausePositionMs
+                    playbackStartElapsedMs = 0L
+                    currentPlaybackState = currentPlaybackState?.copy(
+                        isPlaying = false,
+                        playbackPosition = pausePositionMs
+                    )
+                    onPlaybackStateSync?.invoke(false, pausePositionMs)
+                }
+
+                try {
+                    NativeAudioPlayer.nativeDetachUsbDac()
+                } catch (e: Exception) {
+                    logError("nativeDetachUsbDac error", e)
+                }
+                closeActiveUsbConnection()
+                _isUsbDetached.value = true
+                currentPlaybackState?.let {
+                    savePlaybackStateToDatabase(it.currentFilePath, it.playbackPosition, false)
+                }
+                onUsbConnectionStateChanged?.invoke()
+                true
+            } catch (e: Exception) {
+                logError("detachUsbDac error: ${e.message}")
+                false
+            }
+        }
+    }
+
+    /**
+     * Возвращает USB ЦАП обратно под управление плеера (при необходимости
+     * запрашивает системное разрешение Android USB Host).
+     */
+    suspend fun attachUsbDac(
+        deviceId: String? = null,
+        context: Context = appContext
+    ): UsbAttachResult = withContext(Dispatchers.IO) {
+        playbackMutex.withLock {
+            try {
+                val appCtx = context.applicationContext
+                val usbManager = appCtx.getSystemService(Context.USB_SERVICE) as UsbManager
+                val requestedId = deviceId?.takeIf { it.startsWith("usb_") }
+                    ?: _selectedDeviceId.value.takeIf { it.startsWith("usb_") }
+
+                val usbDevice = if (requestedId != null) {
+                    usbManager.deviceList.values.find {
+                        "usb_${it.vendorId.toString(16)}_${it.productId.toString(16)}" == requestedId
+                    }
+                } else {
+                    usbManager.deviceList.values.find { isUsbAudioDevice(it) }
+                } ?: return@withLock UsbAttachResult.NOT_CONNECTED
+
+                val resolvedId = "usb_${usbDevice.vendorId.toString(16)}_${usbDevice.productId.toString(16)}"
+                _isUsbDetached.value = false
+                updateActiveDeviceId(resolvedId)
+
+                if (!usbManager.hasPermission(usbDevice)) {
+                    logDebug("attachUsbDac: requesting Android USB permission for $resolvedId")
+                    UsbAudioManager.requestPermission(usbDevice, appCtx)
+                    onUsbConnectionStateChanged?.invoke()
+                    return@withLock UsbAttachResult.PERMISSION_REQUESTED
+                }
+
+                val conn = if (activeUsbConnection != null && activeUsbDeviceId == resolvedId) {
+                    activeUsbConnection!!
+                } else {
+                    try { activeUsbConnection?.close() } catch (_: Exception) {}
+                    activeUsbConnection = null
+                    activeUsbDeviceId = null
+                    usbManager.openDevice(usbDevice) ?: return@withLock UsbAttachResult.FAILED
+                }
+
+                val fd = conn.fileDescriptor
+                if (fd <= 0) {
+                    try { conn.close() } catch (_: Exception) {}
+                    return@withLock UsbAttachResult.FAILED
+                }
+
+                activeUsbConnection = conn
+                activeUsbDeviceId = resolvedId
+
+                if (!NativeAudioPlayer.nativeAttachUsbDac(resolvedId, fd)) {
+                    closeActiveUsbConnection()
+                    return@withLock UsbAttachResult.FAILED
+                }
+
+                onUsbConnectionStateChanged?.invoke()
+                logDebug("attachUsbDac: USB DAC attached back to Husk Player ($resolvedId, fd=$fd)")
+                UsbAttachResult.ATTACHED
+            } catch (e: Exception) {
+                logError("attachUsbDac error: ${e.message}")
+                UsbAttachResult.FAILED
+            }
+        }
+    }
+
     // NEW: proper teardown for physical USB disconnect. Previously,
     // MainActivity's detach handler called NativeAudioPlayer.nativeStop()/
     // nativeCleanup() directly, bypassing GlobalUtils entirely — playbackJob
@@ -1107,8 +1362,10 @@ object GlobalUtils {
                 logWarn("handleDeviceDisconnected: playbackJob join timed out, deferring nativeCleanup")
             }
             closeActiveUsbConnection()
+            _isUsbDetached.value = false
             updateActiveDeviceId(SYSTEM_AUDIO_DEVICE_ID)
             DspChainManager.syncForCurrentDevice(appContext, SYSTEM_AUDIO_DEVICE_ID)
+            onUsbConnectionStateChanged?.invoke()
 
             logDebug("Device disconnect teardown done")
         } catch (e: Exception) {

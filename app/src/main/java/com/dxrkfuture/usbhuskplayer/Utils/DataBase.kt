@@ -39,7 +39,10 @@ data class AudioMetadataEntity(
     val coverPath: String? = null,
     val coverMimeType: String? = null,
     val coverWidth: Int = 0,
-    val coverHeight: Int = 0
+    val coverHeight: Int = 0,
+    val replayGainDb: Float? = null,
+    val replayGainPeak: Float? = null,
+    val integratedLufs: Float? = null
 )
 
 data class TrackTimestamp(
@@ -265,6 +268,14 @@ interface AudioMetadataDao {
 
     @Query("SELECT path, lastModified FROM audio_metadata")
     suspend fun getAllPathAndLastModified(): List<TrackTimestamp>
+
+    @Query("SELECT path FROM audio_metadata WHERE replayGainDb IS NULL")
+    suspend fun getPathsMissingReplayGain(): List<String>
+
+    @Query(
+        "UPDATE audio_metadata SET replayGainDb = :gainDb, replayGainPeak = :peak, integratedLufs = :lufs WHERE path = :path"
+    )
+    suspend fun updateReplayGain(path: String, gainDb: Float, peak: Float, lufs: Float)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: AudioMetadataEntity)
@@ -706,7 +717,7 @@ interface BackupDao {
         DspChainPresetEntity::class,
         StreamSourceEntity::class
     ],
-    version = 17,
+    version = 18,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -855,6 +866,14 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `audio_metadata` ADD COLUMN `replayGainDb` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `audio_metadata` ADD COLUMN `replayGainPeak` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `audio_metadata` ADD COLUMN `integratedLufs` REAL DEFAULT NULL")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -862,7 +881,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "alsa_player_db"
                 )
-                    .addMigrations(MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17)
+                    .addMigrations(MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18)
                     .fallbackToDestructiveMigrationOnDowngrade()
                     .build()
                     .also { INSTANCE = it }

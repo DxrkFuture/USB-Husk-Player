@@ -21,6 +21,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
@@ -64,10 +65,12 @@ import com.dxrkfuture.usbhuskplayer.Utils.AudioMetadataEntity
 import com.dxrkfuture.usbhuskplayer.Utils.DspChainManager
 import com.dxrkfuture.usbhuskplayer.Utils.GlobalUtils
 import com.dxrkfuture.usbhuskplayer.Utils.ImageUtils
+import com.dxrkfuture.usbhuskplayer.Utils.LibraryGroupingUtils
 import com.dxrkfuture.usbhuskplayer.Utils.PlayerController
 import com.dxrkfuture.usbhuskplayer.Utils.RepeatMode
 import com.dxrkfuture.usbhuskplayer.Utils.logError
 import com.dxrkfuture.usbhuskplayer.ui.components.HairlineDivider
+import com.dxrkfuture.usbhuskplayer.ui.components.HuskPill
 import com.dxrkfuture.usbhuskplayer.ui.components.PressableIconButton
 import com.dxrkfuture.usbhuskplayer.ui.components.pressScale
 import com.dxrkfuture.usbhuskplayer.ui.theme.CoverPalette
@@ -455,6 +458,7 @@ fun ExpandedPlayer(
     var showMetadata by remember { mutableStateOf(false) }
     var showPath by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
+    var showArtistSheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val favPaths by PlayerController.favoritePaths.collectAsState()
@@ -657,6 +661,7 @@ fun ExpandedPlayer(
                             title = track.name,
                             artist = displayArtist(track.metadata["artist"]),
                             isFavorite = isFavorite,
+                            onArtistClick = { showArtistSheet = true },
                             onToggleFavorite = {
                                 scope.launch {
                                     val added = PlayerController.toggleFavorite(track.path, context)
@@ -765,6 +770,7 @@ fun ExpandedPlayer(
                             title = track.name,
                             artist = displayArtist(track.metadata["artist"]),
                             isFavorite = isFavorite,
+                            onArtistClick = { showArtistSheet = true },
                             onToggleFavorite = {
                                 scope.launch {
                                     val added = PlayerController.toggleFavorite(track.path, context)
@@ -864,6 +870,25 @@ fun ExpandedPlayer(
         QueueBottomSheet(
             deviceId = deviceId,
             onDismiss = { showQueue = false }
+        )
+    }
+
+    if (showArtistSheet) {
+        ArtistExplorerBottomSheet(
+            track = track,
+            deviceId = deviceId,
+            onDismiss = { showArtistSheet = false },
+            onSelectTrack = { chosenTrack, chosenQueue ->
+                showArtistSheet = false
+                scope.launch {
+                    val devId = deviceId.ifBlank { GlobalUtils.getCurrentDeviceId() ?: "" }
+                    try {
+                        PlayerController.playFromList(chosenTrack, chosenQueue, devId, context)
+                    } catch (e: Exception) {
+                        logError("artist track play", e)
+                    }
+                }
+            }
         )
     }
 
@@ -978,6 +1003,7 @@ private fun TitleWithFavoriteBlock(
     title: String,
     artist: String,
     isFavorite: Boolean,
+    onArtistClick: () -> Unit,
     onToggleFavorite: () -> Unit
 ) {
     Row(
@@ -995,13 +1021,29 @@ private fun TitleWithFavoriteBlock(
                     .basicMarquee()
             )
             Spacer(Modifier.height(3.dp))
-            Text(
-                text = artist,
-                style = MaterialTheme.typography.bodyLarge,
-                color = HuskMutedText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onArtistClick)
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = artist,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = HuskMutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = stringResource(R.string.player_open_artist),
+                    tint = HuskMutedText.copy(alpha = 0.78f),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
         Spacer(Modifier.width(12.dp))
         PressableIconButton(
@@ -1016,6 +1058,88 @@ private fun TitleWithFavoriteBlock(
                 tint = if (isFavorite) Color(0xFFE06C75) else HuskSoftWhite.copy(alpha = 0.82f),
                 modifier = Modifier.size(21.dp)
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ArtistExplorerBottomSheet(
+    track: AudioFile,
+    deviceId: String,
+    onDismiss: () -> Unit,
+    onSelectTrack: (AudioFile, List<AudioFile>) -> Unit
+) {
+    val libraryTracks by PlayerController.libraryTracks.collectAsState()
+    val unknownAlbum = stringResource(R.string.common_unknown_album)
+    val unknownArtist = stringResource(R.string.common_unknown_artist)
+
+    val artistGroups = remember(track, libraryTracks, unknownAlbum, unknownArtist) {
+        val combined = (libraryTracks + track).distinctBy { it.path }
+        val allGroups = LibraryGroupingUtils.buildArtistGroups(
+            combined,
+            unknownAlbum,
+            unknownArtist
+        )
+        val parsedNames = LibraryGroupingUtils.parseArtists(track.metadata["artist"], unknownArtist)
+        parsedNames.mapNotNull { targetName ->
+            allGroups.firstOrNull { it.name.equals(targetName, ignoreCase = true) }
+        }.ifEmpty {
+            listOf(
+                com.dxrkfuture.usbhuskplayer.Utils.ArtistGroup(
+                    name = parsedNames.firstOrNull() ?: unknownArtist,
+                    tracks = listOf(track),
+                    albums = LibraryGroupingUtils.buildAlbumGroups(
+                        listOf(track),
+                        unknownAlbum,
+                        unknownArtist
+                    )
+                )
+            )
+        }
+    }
+
+    var selectedArtistIndex by remember(track.path, artistGroups.size) { mutableIntStateOf(0) }
+    val safeArtist = artistGroups.getOrElse(selectedArtistIndex) { artistGroups.first() }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        scrimColor = Color.Black.copy(alpha = 0.28f)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 300.dp, max = 560.dp)
+        ) {
+            if (artistGroups.size > 1) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    itemsIndexed(artistGroups) { idx, group ->
+                        HuskPill(
+                            selected = idx == selectedArtistIndex,
+                            label = group.name,
+                            onClick = { selectedArtistIndex = idx }
+                        )
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                ArtistDetailContent(
+                    artist = safeArtist,
+                    currentTrackPath = track.path,
+                    deviceId = deviceId,
+                    bottomPadding = 24.dp,
+                    onBack = null,
+                    onPlayFromQueue = onSelectTrack
+                )
+            }
         }
     }
 }

@@ -220,7 +220,7 @@ public:
     bool is_running() const { return running_.load(); }
 
     void mute();
-    void unmute();
+    bool unmute();
     bool is_muted() const { return muted_.load(std::memory_order_relaxed); }
 
     void drain_and_mute();

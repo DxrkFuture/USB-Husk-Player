@@ -127,10 +127,11 @@ class MediaScannerService : Service() {
                     totalFiles
                 )
 
-                // Сканируем все папки одним проходом с единым счётчиком прогресса
-                val scannedPaths = GlobalUtils.scanMusicLibraries(
+                // Сканируем папки, обновляем БД/плеер и считаем ReplayGain (libebur128) без изменения файлов
+                GlobalUtils.syncMusicFoldersWithReplayGain(
+                    context = applicationContext,
                     musicFolders = folders,
-                    onProgress = { current, total, folder ->
+                    onMetadataProgress = { current, total, folder ->
                         processedFiles = current
                         totalFiles = total
                         val idx = folders.indexOf(folder)
@@ -151,15 +152,28 @@ class MediaScannerService : Service() {
                             progress,
                             total
                         )
-                    }
+                    },
+                    onReplayGainProgress = { current, total ->
+                        processedFiles = current
+                        totalFiles = total
+                        val progress = if (total > 0) {
+                            (current * 100 / total).coerceIn(0, 100)
+                        } else {
+                            0
+                        }
+                        updateNotification(
+                            AppLanguageManager.getString(
+                                this@MediaScannerService,
+                                R.string.service_scanner_replaygain_progress,
+                                current,
+                                total
+                            ),
+                            progress,
+                            total
+                        )
+                    },
+                    coroutineScope = serviceScope
                 )
-
-                // Очистка БД от треков, которых больше нет ни в одной папке
-                GlobalUtils.cleanupOrphanedTracks(scannedPaths)
-                GlobalUtils.cleanupOrphanedCovers()
-
-                // Обновляем библиотеку плеера после сканирования
-                PlayerController.restoreFromDb(applicationContext, forceRefresh = true)
 
                 // Завершение сканирования
                 updateNotification(

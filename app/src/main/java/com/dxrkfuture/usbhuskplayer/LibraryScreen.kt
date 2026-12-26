@@ -18,6 +18,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -54,12 +55,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dxrkfuture.usbhuskplayer.Utils.AlbumGroup
 import com.dxrkfuture.usbhuskplayer.Utils.AppDatabase
 import com.dxrkfuture.usbhuskplayer.Utils.AppLanguageManager
 import com.dxrkfuture.usbhuskplayer.Utils.AudioFile
 import com.dxrkfuture.usbhuskplayer.Utils.AudioMetadataEntity
+import com.dxrkfuture.usbhuskplayer.Utils.ArtistGroup
 import com.dxrkfuture.usbhuskplayer.Utils.GlobalUtils
 import com.dxrkfuture.usbhuskplayer.Utils.ImageUtils
+import com.dxrkfuture.usbhuskplayer.Utils.LibraryGroupingUtils
 import com.dxrkfuture.usbhuskplayer.Utils.PlayerController
 import com.dxrkfuture.usbhuskplayer.Utils.PlaylistSummary
 import com.dxrkfuture.usbhuskplayer.streaming.StreamingTabContent
@@ -107,6 +111,8 @@ private enum class LibrarySort(@StringRes val labelRes: Int) {
 
 private val libraryCategories = listOf(
     R.string.library_tab_tracks,
+    R.string.library_tab_albums,
+    R.string.library_tab_artists,
     R.string.library_tab_favorites,
     R.string.library_tab_playlists,
     R.string.library_tab_folders,
@@ -171,19 +177,27 @@ fun LibraryScreen(
                     deviceId = deviceId,
                     onPlayFromQueue = onPlayFromQueue
                 )
-                1 -> FavoritesTabContent(
+                1 -> AlbumsTabContent(
                     deviceId = deviceId,
                     onPlayFromQueue = onPlayFromQueue
                 )
-                2 -> PlaylistsTabContent(
+                2 -> ArtistsTabContent(
                     deviceId = deviceId,
                     onPlayFromQueue = onPlayFromQueue
                 )
-                3 -> FoldersTabContent(
+                3 -> FavoritesTabContent(
                     deviceId = deviceId,
                     onPlayFromQueue = onPlayFromQueue
                 )
-                4 -> StreamingTabContent(
+                4 -> PlaylistsTabContent(
+                    deviceId = deviceId,
+                    onPlayFromQueue = onPlayFromQueue
+                )
+                5 -> FoldersTabContent(
+                    deviceId = deviceId,
+                    onPlayFromQueue = onPlayFromQueue
+                )
+                6 -> StreamingTabContent(
                     deviceId = deviceId,
                     onPlayFromQueue = onPlayFromQueue
                 )
@@ -464,12 +478,26 @@ private fun TracksTabContent(
                         }
                     }
 
-                    if (displayedTracks.size > 15) {
+                    val canScrollTracks by remember {
+                        derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
+                    }
+                    if (displayedTracks.size > 1 && canScrollTracks) {
                         LibraryFastScroller(
                             listState = listState,
-                            tracks = displayedTracks,
-                            sortMode = sortMode,
+                            itemCount = displayedTracks.size,
                             bottomPadding = bottomPadding,
+                            labelProvider = { idx ->
+                                val t = displayedTracks.getOrNull(idx)
+                                when {
+                                    t == null -> ""
+                                    sortMode == LibrarySort.NAME -> firstLetterBubble(t.name)
+                                    sortMode == LibrarySort.QUALITY -> {
+                                        val sr = t.metadata["sampleRate"]?.toIntOrNull() ?: 0
+                                        if (sr >= 1000) "${sr / 1000}k" else "#${idx + 1}"
+                                    }
+                                    else -> "#${idx + 1}"
+                                }
+                            },
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
                                 .fillMaxHeight()
@@ -597,12 +625,12 @@ private fun FavoritesTabContent(
             }
         }
     } else {
-        LazyColumn(
-            contentPadding = PaddingValues(
-                top = 4.dp,
-                bottom = bottomPadding
-            ),
-            modifier = Modifier.fillMaxSize()
+        val listState = rememberLazyListState()
+        LibraryFastScrollList(
+            listState = listState,
+            itemCount = favoriteTracks.size,
+            bottomPadding = bottomPadding,
+            labelProvider = { idx -> firstLetterBubble(favoriteTracks.getOrNull(idx)?.name) }
         ) {
             itemsIndexed(favoriteTracks, key = { _, t -> t.path }) { index, track ->
                 LotusTrackRow(
@@ -707,12 +735,12 @@ private fun PlaylistsTabContent(
                     )
                 }
             } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(
-                        top = 4.dp,
-                        bottom = bottomPadding
-                    ),
-                    modifier = Modifier.fillMaxSize()
+                val tracksListState = rememberLazyListState()
+                LibraryFastScrollList(
+                    listState = tracksListState,
+                    itemCount = playlistTracks.size,
+                    bottomPadding = bottomPadding,
+                    labelProvider = { idx -> firstLetterBubble(playlistTracks.getOrNull(idx)?.name) }
                 ) {
                     itemsIndexed(playlistTracks, key = { _, t -> t.path }) { index, track ->
                         LotusTrackRow(
@@ -735,12 +763,14 @@ private fun PlaylistsTabContent(
             }
         }
     } else {
-        LazyColumn(
-            contentPadding = PaddingValues(
-                top = 4.dp,
-                bottom = bottomPadding
-            ),
-            modifier = Modifier.fillMaxSize()
+        val playlistsListState = rememberLazyListState()
+        LibraryFastScrollList(
+            listState = playlistsListState,
+            itemCount = playlists.size + 1,
+            bottomPadding = bottomPadding,
+            labelProvider = { idx ->
+                if (idx == 0) "+" else firstLetterBubble(playlists.getOrNull(idx - 1)?.name)
+            }
         ) {
             item {
                 Row(
@@ -1003,9 +1033,12 @@ private fun FoldersTabContent(
             }
             HairlineDivider()
 
-            LazyColumn(
-                contentPadding = PaddingValues(top = 4.dp, bottom = bottomPadding),
-                modifier = Modifier.fillMaxSize()
+            val folderTracksState = rememberLazyListState()
+            LibraryFastScrollList(
+                listState = folderTracksState,
+                itemCount = activeFolder.tracks.size,
+                bottomPadding = bottomPadding,
+                labelProvider = { idx -> firstLetterBubble(activeFolder.tracks.getOrNull(idx)?.name) }
             ) {
                 itemsIndexed(activeFolder.tracks, key = { _, t -> t.path }) { index, track ->
                     LotusTrackRow(
@@ -1043,9 +1076,12 @@ private fun FoldersTabContent(
             }
         }
     } else {
-        LazyColumn(
-            contentPadding = PaddingValues(top = 4.dp, bottom = bottomPadding),
-            modifier = Modifier.fillMaxSize()
+        val foldersListState = rememberLazyListState()
+        LibraryFastScrollList(
+            listState = foldersListState,
+            itemCount = folders.size,
+            bottomPadding = bottomPadding,
+            labelProvider = { idx -> firstLetterBubble(folders.getOrNull(idx)?.name) }
         ) {
             itemsIndexed(folders, key = { _, f -> f.path }) { index, folder ->
                 Row(
@@ -1094,6 +1130,497 @@ private fun FoldersTabContent(
                     )
                 }
                 if (index < folders.lastIndex) {
+                    HairlineDivider(startIndent = 82.dp, endIndent = 20.dp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AlbumArtworkThumbnail(
+    trackPath: String,
+    coverPath: String?,
+    size: Dp = 48.dp,
+    circular: Boolean = false
+) {
+    val context = LocalContext.current
+    var cover by remember(trackPath, coverPath) { mutableStateOf<android.graphics.Bitmap?>(null) }
+
+    LaunchedEffect(trackPath, coverPath) {
+        cover = withContext(Dispatchers.IO) {
+            ImageUtils.getCoverThumbnail(context, trackPath, coverPath)
+        }
+    }
+
+    val shape = if (circular) CircleShape else RoundedCornerShape(10.dp)
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center
+    ) {
+        val bmp = cover
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            Icon(
+                imageVector = if (circular) Icons.Default.Person else Icons.Default.Album,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(size * 0.48f)
+            )
+        }
+    }
+}
+
+@Composable
+internal fun AlbumRowItem(
+    album: AlbumGroup,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AlbumArtworkThumbnail(
+            trackPath = album.coverTrackPath,
+            coverPath = album.coverPath
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                album.title,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val yearSuffix = if (album.year > 0) " · ${album.year}" else ""
+            Text(
+                stringResource(R.string.library_album_subtitle, album.artist, album.tracks.size) + yearSuffix,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Icon(
+            Icons.Default.ChevronRight,
+            null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+internal fun AlbumTracksView(
+    album: AlbumGroup,
+    currentTrackPath: String?,
+    deviceId: String,
+    bottomPadding: Dp,
+    backContentDesc: String,
+    onBack: () -> Unit,
+    onPlayFromQueue: (AudioFile, List<AudioFile>) -> Unit
+) {
+    BackHandler(onBack = onBack)
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, backContentDesc)
+            }
+            AlbumArtworkThumbnail(
+                trackPath = album.coverTrackPath,
+                coverPath = album.coverPath,
+                size = 40.dp
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    album.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    stringResource(R.string.library_album_subtitle, album.artist, album.tracks.size),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (album.tracks.isNotEmpty()) {
+                IconButton(onClick = { onPlayFromQueue(album.tracks.first(), album.tracks) }) {
+                    Icon(
+                        Icons.Default.PlayArrow,
+                        stringResource(R.string.library_play_all),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+        HairlineDivider()
+
+        val albumTracksState = rememberLazyListState()
+        LibraryFastScrollList(
+            listState = albumTracksState,
+            itemCount = album.tracks.size,
+            bottomPadding = bottomPadding,
+            labelProvider = { idx ->
+                val tr = album.tracks.getOrNull(idx)
+                tr?.metadata?.get("track")?.takeIf { it.toIntOrNull() != null }
+                    ?: firstLetterBubble(tr?.name)
+            }
+        ) {
+            itemsIndexed(album.tracks, key = { _, t -> t.path }) { index, track ->
+                LotusTrackRow(
+                    track = track,
+                    isActive = currentTrackPath == track.path,
+                    deviceId = deviceId,
+                    onClick = { onPlayFromQueue(track, album.tracks) }
+                )
+                if (index < album.tracks.lastIndex) {
+                    HairlineDivider(startIndent = 84.dp, endIndent = 20.dp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ArtistDetailContent(
+    artist: ArtistGroup,
+    currentTrackPath: String?,
+    deviceId: String,
+    bottomPadding: Dp,
+    onBack: (() -> Unit)?,
+    onPlayFromQueue: (AudioFile, List<AudioFile>) -> Unit
+) {
+    var showAlbums by rememberSaveable(artist.name) { mutableStateOf(false) }
+    var openedAlbumKey by rememberSaveable(artist.name) { mutableStateOf<String?>(null) }
+
+    val activeAlbum = remember(artist.albums, openedAlbumKey) {
+        openedAlbumKey?.let { key -> artist.albums.firstOrNull { it.key == key } }
+    }
+
+    if (activeAlbum != null) {
+        AlbumTracksView(
+            album = activeAlbum,
+            currentTrackPath = currentTrackPath,
+            deviceId = deviceId,
+            bottomPadding = bottomPadding,
+            backContentDesc = stringResource(R.string.library_back_to_albums),
+            onBack = { openedAlbumKey = null },
+            onPlayFromQueue = onPlayFromQueue
+        )
+        return
+    }
+
+    if (onBack != null) {
+        BackHandler(onBack = onBack)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (onBack != null) 8.dp else 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (onBack != null) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        stringResource(R.string.library_back_to_artists)
+                    )
+                }
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    artist.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    stringResource(
+                        R.string.library_artist_subtitle,
+                        artist.albums.size,
+                        artist.tracks.size
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (artist.tracks.isNotEmpty()) {
+                IconButton(onClick = { onPlayFromQueue(artist.tracks.first(), artist.tracks) }) {
+                    Icon(
+                        Icons.Default.PlayArrow,
+                        stringResource(R.string.library_play_all),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            HuskPill(
+                selected = !showAlbums,
+                label = "${stringResource(R.string.library_tab_tracks)} (${artist.tracks.size})",
+                onClick = { showAlbums = false }
+            )
+            HuskPill(
+                selected = showAlbums,
+                label = "${stringResource(R.string.library_tab_albums)} (${artist.albums.size})",
+                onClick = { showAlbums = true }
+            )
+        }
+        HairlineDivider()
+
+        val detailListState = rememberLazyListState()
+        val detailCount = if (showAlbums) artist.albums.size else artist.tracks.size
+        LibraryFastScrollList(
+            listState = detailListState,
+            itemCount = detailCount,
+            bottomPadding = bottomPadding,
+            labelProvider = { idx ->
+                if (showAlbums) {
+                    firstLetterBubble(artist.albums.getOrNull(idx)?.title)
+                } else {
+                    firstLetterBubble(artist.tracks.getOrNull(idx)?.name)
+                }
+            }
+        ) {
+            if (showAlbums) {
+                itemsIndexed(artist.albums, key = { _, a -> a.key }) { index, album ->
+                    AlbumRowItem(
+                        album = album,
+                        onClick = { openedAlbumKey = album.key }
+                    )
+                    if (index < artist.albums.lastIndex) {
+                        HairlineDivider(startIndent = 82.dp, endIndent = 20.dp)
+                    }
+                }
+            } else {
+                itemsIndexed(artist.tracks, key = { _, t -> t.path }) { index, track ->
+                    LotusTrackRow(
+                        track = track,
+                        isActive = currentTrackPath == track.path,
+                        deviceId = deviceId,
+                        onClick = { onPlayFromQueue(track, artist.tracks) }
+                    )
+                    if (index < artist.tracks.lastIndex) {
+                        HairlineDivider(startIndent = 84.dp, endIndent = 20.dp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumsTabContent(
+    deviceId: String,
+    onPlayFromQueue: (AudioFile, List<AudioFile>) -> Unit
+) {
+    val allTracks by PlayerController.libraryTracks.collectAsState()
+    val currentTrack by PlayerController.currentTrack.collectAsState()
+    val bottomPadding = LocalBottomContentPadding.current
+    val unknownAlbum = stringResource(R.string.common_unknown_album)
+    val unknownArtist = stringResource(R.string.common_unknown_artist)
+
+    val albums = remember(allTracks, unknownAlbum, unknownArtist) {
+        LibraryGroupingUtils.buildAlbumGroups(allTracks, unknownAlbum, unknownArtist)
+    }
+
+    var openedAlbumKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val activeAlbum = remember(albums, openedAlbumKey) {
+        openedAlbumKey?.let { key -> albums.firstOrNull { it.key == key } }
+    }
+
+    if (activeAlbum != null) {
+        AlbumTracksView(
+            album = activeAlbum,
+            currentTrackPath = currentTrack?.path,
+            deviceId = deviceId,
+            bottomPadding = bottomPadding,
+            backContentDesc = stringResource(R.string.library_back_to_albums),
+            onBack = { openedAlbumKey = null },
+            onPlayFromQueue = onPlayFromQueue
+        )
+    } else if (albums.isEmpty()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(bottom = bottomPadding),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(
+                    Icons.Default.Album,
+                    null,
+                    Modifier.size(44.dp),
+                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    stringResource(R.string.library_no_albums),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                )
+            }
+        }
+    } else {
+        val albumsListState = rememberLazyListState()
+        LibraryFastScrollList(
+            listState = albumsListState,
+            itemCount = albums.size,
+            bottomPadding = bottomPadding,
+            labelProvider = { idx -> firstLetterBubble(albums.getOrNull(idx)?.title) }
+        ) {
+            itemsIndexed(albums, key = { _, a -> a.key }) { index, album ->
+                AlbumRowItem(
+                    album = album,
+                    onClick = { openedAlbumKey = album.key }
+                )
+                if (index < albums.lastIndex) {
+                    HairlineDivider(startIndent = 82.dp, endIndent = 20.dp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtistsTabContent(
+    deviceId: String,
+    onPlayFromQueue: (AudioFile, List<AudioFile>) -> Unit
+) {
+    val allTracks by PlayerController.libraryTracks.collectAsState()
+    val currentTrack by PlayerController.currentTrack.collectAsState()
+    val bottomPadding = LocalBottomContentPadding.current
+    val unknownAlbum = stringResource(R.string.common_unknown_album)
+    val unknownArtist = stringResource(R.string.common_unknown_artist)
+
+    val artists = remember(allTracks, unknownAlbum, unknownArtist) {
+        LibraryGroupingUtils.buildArtistGroups(allTracks, unknownAlbum, unknownArtist)
+    }
+
+    var openedArtistName by rememberSaveable { mutableStateOf<String?>(null) }
+    val activeArtist = remember(artists, openedArtistName) {
+        openedArtistName?.let { target ->
+            artists.firstOrNull { it.name.equals(target, ignoreCase = true) }
+        }
+    }
+
+    if (activeArtist != null) {
+        ArtistDetailContent(
+            artist = activeArtist,
+            currentTrackPath = currentTrack?.path,
+            deviceId = deviceId,
+            bottomPadding = bottomPadding,
+            onBack = { openedArtistName = null },
+            onPlayFromQueue = onPlayFromQueue
+        )
+    } else if (artists.isEmpty()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(bottom = bottomPadding),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(
+                    Icons.Default.Person,
+                    null,
+                    Modifier.size(44.dp),
+                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    stringResource(R.string.library_no_artists),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                )
+            }
+        }
+    } else {
+        val artistsListState = rememberLazyListState()
+        LibraryFastScrollList(
+            listState = artistsListState,
+            itemCount = artists.size,
+            bottomPadding = bottomPadding,
+            labelProvider = { idx -> firstLetterBubble(artists.getOrNull(idx)?.name) }
+        ) {
+            itemsIndexed(artists, key = { _, art -> art.name.lowercase() }) { index, artist ->
+                val artCover = artist.albums.firstOrNull { !it.coverPath.isNullOrBlank() }
+                    ?: artist.albums.firstOrNull()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { openedArtistName = artist.name }
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AlbumArtworkThumbnail(
+                        trackPath = artCover?.coverTrackPath ?: artist.tracks.first().path,
+                        coverPath = artCover?.coverPath,
+                        circular = true
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            artist.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            stringResource(
+                                R.string.library_artist_subtitle,
+                                artist.albums.size,
+                                artist.tracks.size
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Icon(
+                        Icons.Default.ChevronRight,
+                        null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                if (index < artists.lastIndex) {
                     HairlineDivider(startIndent = 82.dp, endIndent = 20.dp)
                 }
             }
@@ -1262,12 +1789,62 @@ fun AddToPlaylistDialog(
     )
 }
 
+internal fun computeFastScrollerBubbleOffsetY(
+    thumbOffsetPx: Int,
+    bubbleSizePx: Int,
+    bubbleGapPx: Int,
+    trackHeightPx: Int,
+    bottomPadPx: Int
+): Int {
+    val availableBottom = (trackHeightPx - bottomPadPx).coerceAtLeast(0)
+    val maxBubbleTop = (availableBottom - bubbleSizePx).coerceAtLeast(0)
+    return (thumbOffsetPx - bubbleSizePx - bubbleGapPx).coerceIn(0, maxBubbleTop)
+}
+
+private fun firstLetterBubble(raw: String?): String {
+    val ch = raw?.trim()?.firstOrNull()?.uppercaseChar() ?: return "#"
+    return if (ch.isLetterOrDigit()) ch.toString() else "#"
+}
+
+@Composable
+private fun LibraryFastScrollList(
+    listState: LazyListState,
+    itemCount: Int,
+    bottomPadding: Dp,
+    labelProvider: (Int) -> String,
+    modifier: Modifier = Modifier,
+    content: LazyListScope.() -> Unit
+) {
+    val canScroll by remember {
+        derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
+    }
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(top = 4.dp, bottom = bottomPadding),
+            modifier = Modifier.fillMaxSize(),
+            content = content
+        )
+        if (itemCount > 1 && canScroll) {
+            LibraryFastScroller(
+                listState = listState,
+                itemCount = itemCount,
+                bottomPadding = bottomPadding,
+                labelProvider = labelProvider,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+            )
+        }
+    }
+}
+
 @Composable
 private fun LibraryFastScroller(
     listState: LazyListState,
-    tracks: List<AudioFile>,
-    sortMode: LibrarySort,
+    itemCount: Int,
     bottomPadding: Dp,
+    labelProvider: (Int) -> String,
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
@@ -1278,12 +1855,16 @@ private fun LibraryFastScroller(
     var activeIndex by remember { mutableIntStateOf(0) }
 
     val thumbHeightDp = 40.dp
+    val bubbleSizeDp = 46.dp
+    val bubbleGapDp = 8.dp
     val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
+    val bubbleSizePx = with(density) { bubbleSizeDp.roundToPx() }
+    val bubbleGapPx = with(density) { bubbleGapDp.roundToPx() }
     val bottomPadPx = with(density) { bottomPadding.toPx() }
 
-    val listFraction by remember {
+    val listFraction by remember(itemCount) {
         derivedStateOf {
-            val total = (tracks.size - listState.layoutInfo.visibleItemsInfo.size).coerceAtLeast(1)
+            val total = (itemCount - listState.layoutInfo.visibleItemsInfo.size).coerceAtLeast(1)
             (listState.firstVisibleItemIndex.toFloat() / total).coerceIn(0f, 1f)
         }
     }
@@ -1292,25 +1873,25 @@ private fun LibraryFastScroller(
     val usableHeightPx = (trackHeightPx - thumbHeightPx - bottomPadPx).coerceAtLeast(1f)
     val thumbOffsetPx = (currentFraction * usableHeightPx).roundToInt()
 
-    val bubbleLabel = remember(activeIndex, tracks, sortMode) {
-        val t = tracks.getOrNull(activeIndex) ?: return@remember ""
-        when (sortMode) {
-            LibrarySort.NAME -> {
-                val ch = t.name.trim().firstOrNull()?.uppercaseChar() ?: '#'
-                if (ch.isLetter()) ch.toString() else "#"
-            }
-            LibrarySort.QUALITY -> {
-                val sr = t.metadata["sampleRate"]?.toIntOrNull() ?: 0
-                if (sr >= 1000) "${sr / 1000}k" else "${activeIndex + 1}"
-            }
-            LibrarySort.DATE -> "#${activeIndex + 1}"
-        }
+    val bubbleOffsetY = computeFastScrollerBubbleOffsetY(
+        thumbOffsetPx = thumbOffsetPx,
+        bubbleSizePx = bubbleSizePx,
+        bubbleGapPx = bubbleGapPx,
+        trackHeightPx = trackHeightPx,
+        bottomPadPx = bottomPadPx.roundToInt()
+    )
+
+    val bubbleLabel = if (isDragging && itemCount > 0) {
+        labelProvider(activeIndex.coerceIn(0, itemCount - 1))
+    } else {
+        ""
     }
 
     fun jumpToFraction(yPx: Float) {
+        if (itemCount <= 0) return
         val frac = ((yPx - thumbHeightPx / 2f) / usableHeightPx).coerceIn(0f, 1f)
         dragFraction = frac
-        val targetIdx = (frac * tracks.lastIndex).roundToInt().coerceIn(0, tracks.lastIndex)
+        val targetIdx = (frac * (itemCount - 1)).roundToInt().coerceIn(0, itemCount - 1)
         activeIndex = targetIdx
         scope.launch {
             listState.scrollToItem(targetIdx)
@@ -1321,12 +1902,12 @@ private fun LibraryFastScroller(
         modifier = modifier
             .width(28.dp)
             .onSizeChanged { trackHeightPx = it.height }
-            .pointerInput(tracks.size) {
+            .pointerInput(itemCount) {
                 detectTapGestures { offset ->
                     jumpToFraction(offset.y)
                 }
             }
-            .pointerInput(tracks.size) {
+            .pointerInput(itemCount) {
                 detectVerticalDragGestures(
                     onDragStart = { offset ->
                         isDragging = true
@@ -1362,8 +1943,8 @@ private fun LibraryFastScroller(
                 .align(Alignment.TopEnd)
                 .offset {
                     IntOffset(
-                        x = with(density) { (-28).dp.roundToPx() },
-                        y = (thumbOffsetPx - with(density) { 4.dp.roundToPx() }).coerceAtLeast(0)
+                        x = with(density) { (-6).dp.roundToPx() },
+                        y = bubbleOffsetY
                     )
                 }
         ) {
@@ -1371,7 +1952,7 @@ private fun LibraryFastScroller(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
                 shadowElevation = 4.dp,
-                modifier = Modifier.size(46.dp)
+                modifier = Modifier.size(bubbleSizeDp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(

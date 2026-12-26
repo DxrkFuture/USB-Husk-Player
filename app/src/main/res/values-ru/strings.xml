@@ -102,6 +102,8 @@
     <!-- Library -->
     <string name="library_title">Медиатека</string>
     <string name="library_tab_tracks">Треки</string>
+    <string name="library_tab_albums">Альбомы</string>
+    <string name="library_tab_artists">Авторы</string>
     <string name="library_tab_favorites">Избранное</string>
     <string name="library_tab_playlists">Плейлисты</string>
     <string name="library_tab_folders">Папки</string>
@@ -751,10 +753,25 @@
     <string name="service_scanner_completed">Сканирование завершено</string>
     <string name="service_scanner_cancelled">Сканирование отменено</string>
     <string name="service_scanner_files_subtext">Файлов: %1$d/%2$d</string>
+    <string name="service_scanner_replaygain_progress">Анализ громкости (ReplayGain): %1$d/%2$d</string>
     <string name="service_update_channel_name">Обновления приложения</string>
     <string name="service_update_channel_desc">Уведомление о загрузке обновлений USB Husk Player</string>
     <string name="service_update_downloading_title">Загрузка USB Husk Player v%1$s</string>
     <string name="service_update_ready_title">Обновление v%1$s готово</string>
     <string name="service_update_ready_subtitle">Нажмите для установки</string>
     <string name="service_update_error_title">Ошибка загрузки v%1$s</string>
+    <string name="usb_dac_detach_action">Отсоединить USB ЦАП</string>
+    <string name="usb_dac_attach_action">Подключить USB ЦАП</string>
+    <string name="usb_dac_detached_status">Отсоединён — передан системе Android</string>
+    <string name="usb_dac_detached_toast">USB ЦАП отсоединён и передан Android</string>
+    <string name="usb_dac_attached_toast">USB ЦАП подключён: %1$s</string>
+    <string name="usb_dac_permission_requested_toast">Подтвердите доступ к USB в системном окне</string>
+    <string name="usb_dac_attach_failed_toast">Не удалось подключить USB ЦАП</string>
+    <string name="library_no_albums">Альбомы не найдены</string>
+    <string name="library_no_artists">Авторы не найдены</string>
+    <string name="library_back_to_albums">Назад к альбомам</string>
+    <string name="library_back_to_artists">Назад к авторам</string>
+    <string name="library_album_subtitle">%1$s · %2$d треков</string>
+    <string name="library_artist_subtitle">Альбомов: %1$d · Треков: %2$d</string>
+    <string name="player_open_artist">Открыть автора</string>
 </resources>

@@ -341,6 +341,7 @@ fun PlayerAudioSettings(onBack: () -> Unit) {
     var bufferHasFocus by remember { mutableStateOf(false) }
 
     val activeDeviceId by GlobalUtils.selectedDeviceId.collectAsState()
+    val isUsbDetached by GlobalUtils.isUsbDetached.collectAsState()
 
     LaunchedEffect(activeDeviceId) {
         if (activeDeviceId.isNotBlank()) {
@@ -357,7 +358,37 @@ fun PlayerAudioSettings(onBack: () -> Unit) {
         }
     }
 
+    fun showUsbAttachToast(device: AudioDevice, result: GlobalUtils.UsbAttachResult) {
+        val msg = when (result) {
+            GlobalUtils.UsbAttachResult.ATTACHED ->
+                AppLanguageManager.getString(context, R.string.usb_dac_attached_toast, device.name)
+            GlobalUtils.UsbAttachResult.PERMISSION_REQUESTED ->
+                AppLanguageManager.getString(context, R.string.usb_dac_permission_requested_toast)
+            GlobalUtils.UsbAttachResult.NOT_CONNECTED,
+            GlobalUtils.UsbAttachResult.FAILED ->
+                AppLanguageManager.getString(context, R.string.usb_dac_attach_failed_toast)
+        }
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    fun toggleUsbDetach(device: AudioDevice) {
+        scope.launch {
+            if (isUsbDetached) {
+                val res = PlayerController.attachUsbDac(device.id, context)
+                showUsbAttachToast(device, res)
+            } else {
+                PlayerController.detachUsbDac()
+                Toast.makeText(
+                    context,
+                    AppLanguageManager.getString(context, R.string.usb_dac_detached_toast),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
     fun selectDevice(device: AudioDevice) {
+        val wasDetachedUsb = (selectedDeviceId == device.id && device.id.startsWith("usb_") && isUsbDetached)
         selectedDeviceId = device.id
         scope.launch {
             withContext(Dispatchers.IO) {
@@ -368,14 +399,21 @@ fun PlayerAudioSettings(onBack: () -> Unit) {
                     )
                 )
             }
-            PlayerController.switchOutputDevice(device.id, context)
+            if (wasDetachedUsb) {
+                val res = PlayerController.attachUsbDac(device.id, context)
+                showUsbAttachToast(device, res)
+            } else {
+                PlayerController.switchOutputDevice(device.id, context)
+            }
         }
-        val modeHint = if (device.id.startsWith("usb_")) {
-            AppLanguageManager.getString(context, R.string.settings_mode_usb_core)
-        } else {
-            AppLanguageManager.getString(context, R.string.device_system_short_desc)
+        if (!wasDetachedUsb) {
+            val modeHint = if (device.id.startsWith("usb_")) {
+                AppLanguageManager.getString(context, R.string.settings_mode_usb_core)
+            } else {
+                AppLanguageManager.getString(context, R.string.device_system_short_desc)
+            }
+            Toast.makeText(context, "$modeHint: ${device.name}", Toast.LENGTH_SHORT).show()
         }
-        Toast.makeText(context, "$modeHint: ${device.name}", Toast.LENGTH_SHORT).show()
     }
 
     fun applyBuffer(showToast: Boolean = true) {
@@ -484,6 +522,7 @@ fun PlayerAudioSettings(onBack: () -> Unit) {
 
             audioDevices.forEachIndexed { index, device ->
                 val isSelected = selectedDeviceId == device.id
+                val isUsbDevice = device.id.startsWith("usb_")
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -492,7 +531,7 @@ fun PlayerAudioSettings(onBack: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = if (device.id.startsWith("usb_")) Icons.Default.Usb else Icons.Default.Speaker,
+                        imageVector = if (isUsbDevice) Icons.Default.Usb else Icons.Default.Speaker,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp),
                         tint = if (isSelected) MaterialTheme.colorScheme.primary
@@ -508,10 +547,34 @@ fun PlayerAudioSettings(onBack: () -> Unit) {
                             else MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            device.description,
+                            if (isUsbDevice && isSelected && isUsbDetached) {
+                                stringResource(R.string.usb_dac_detached_status)
+                            } else {
+                                device.description
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                            color = if (isUsbDevice && isSelected && isUsbDetached) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                            }
                         )
+                    }
+                    if (isUsbDevice && isSelected) {
+                        IconButton(onClick = { toggleUsbDetach(device) }) {
+                            Icon(
+                                imageVector = if (isUsbDetached) Icons.Default.Link else Icons.Default.LinkOff,
+                                contentDescription = stringResource(
+                                    if (isUsbDetached) R.string.usb_dac_attach_action
+                                    else R.string.usb_dac_detach_action
+                                ),
+                                tint = if (isUsbDetached) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
                     }
                     RadioButton(
                         selected = isSelected,
