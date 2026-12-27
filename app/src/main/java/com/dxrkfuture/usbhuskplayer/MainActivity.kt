@@ -610,8 +610,12 @@ private fun MainScaffold(
         }
     }
 
-    suspend fun resolveDeviceId(): String = if (deviceId.isNotBlank()) deviceId
-    else withContext(Dispatchers.IO) { db.appSettingsDao().getSettings()?.deviceId ?: "" }
+    suspend fun resolveDeviceId(): String {
+        val active = GlobalUtils.selectedDeviceId.value
+        if (active.isNotBlank()) return active
+        if (deviceId.isNotBlank()) return deviceId
+        return withContext(Dispatchers.IO) { db.appSettingsDao().getSettings()?.deviceId ?: "" }
+    }
 
     fun onPlayFromQueue(track: AudioFile, queue: List<AudioFile>) {
         scope.launch {
@@ -636,14 +640,17 @@ private fun MainScaffold(
         }
     }
 
+    val latestOnSetupComplete by rememberUpdatedState(::onSetupComplete)
+    val latestOnPlayFromQueue by rememberUpdatedState(::onPlayFromQueue)
+
     val navHostContent = remember(navController, startDestination) {
         movableContentOf<String> { currentDeviceId ->
             AppNavHost(
                 navController = navController,
                 startDestination = startDestination,
                 deviceId = currentDeviceId,
-                onSetupComplete = ::onSetupComplete,
-                onPlayFromQueue = ::onPlayFromQueue,
+                onSetupComplete = { latestOnSetupComplete() },
+                onPlayFromQueue = { t, q -> latestOnPlayFromQueue(t, q) },
                 modifier = Modifier.fillMaxSize()
             )
         }

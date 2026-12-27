@@ -110,6 +110,7 @@ fun MiniPlayer(
     val onExpandState by rememberUpdatedState(onExpand)
     val onVerticalDragState by rememberUpdatedState(onVerticalDrag)
     val onVerticalDragEndState by rememberUpdatedState(onVerticalDragEnd)
+    val latestDeviceId by rememberUpdatedState(deviceId)
     val dynamicAccent = LocalDynamicAccent.current
 
     if (currentTrack == null) return
@@ -180,14 +181,15 @@ fun MiniPlayer(
                         if (axisChosen && horizontalAxis) {
                             val swipeNext = (totalDx < -horizThreshold || vel.x < -450f) && PlayerController.hasNext()
                             val swipePrev = (totalDx > horizThreshold || vel.x > 450f) && PlayerController.hasPrev()
+                            val activeDevId = latestDeviceId.ifBlank { GlobalUtils.getCurrentDeviceId() ?: "" }
                             if (swipeNext) {
                                 scope.launch {
-                                    try { PlayerController.playNext(deviceId, context) }
+                                    try { PlayerController.playNext(activeDevId, context) }
                                     catch (e: Exception) { logError("swipe next", e) }
                                 }
                             } else if (swipePrev) {
                                 scope.launch {
-                                    try { PlayerController.playPrevious(deviceId, context) }
+                                    try { PlayerController.playPrevious(activeDevId, context) }
                                     catch (e: Exception) { logError("swipe prev", e) }
                                 }
                             }
@@ -406,6 +408,7 @@ fun ExpandedPlayer(
     val pagerState = rememberPagerState(initialPage = safeIndex) { pagerTracks.size }
     val latestSafeIndex by rememberUpdatedState(safeIndex)
     val latestTracks by rememberUpdatedState(pagerTracks)
+    val latestDeviceId by rememberUpdatedState(deviceId)
     var isProgrammaticScroll by remember { mutableStateOf(false) }
 
     // Sync: external track change (Next/Prev buttons, auto-advance, queue selection) -> animate pager
@@ -439,7 +442,8 @@ fun ExpandedPlayer(
                         settledPage != latestSafeIndex &&
                         settledPage in latestTracks.indices
                     ) {
-                        val devId = deviceId.ifBlank { GlobalUtils.getCurrentDeviceId() ?: "" }
+                        val devId = GlobalUtils.selectedDeviceId.value
+                            .ifBlank { latestDeviceId.ifBlank { GlobalUtils.getCurrentDeviceId() ?: "" } }
                         try {
                             PlayerController.playAtIndex(settledPage, devId, context)
                         } catch (e: Exception) {
@@ -1290,7 +1294,8 @@ private fun QueueBottomSheet(
                             .fillMaxWidth()
                             .clickable {
                                 scope.launch {
-                                    val devId = deviceId.ifBlank { GlobalUtils.getCurrentDeviceId() ?: "" }
+                                    val devId = GlobalUtils.selectedDeviceId.value
+                                        .ifBlank { deviceId.ifBlank { GlobalUtils.getCurrentDeviceId() ?: "" } }
                                     PlayerController.playAtIndex(idx, devId, context)
                                 }
                             }
