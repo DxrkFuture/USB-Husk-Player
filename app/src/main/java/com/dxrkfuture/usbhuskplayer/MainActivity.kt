@@ -33,8 +33,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.drawWithContent
@@ -55,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -90,16 +91,25 @@ import com.dxrkfuture.usbhuskplayer.Utils.logDebug
 import com.dxrkfuture.usbhuskplayer.Utils.logError
 import com.dxrkfuture.usbhuskplayer.Utils.ImageUtils
 import com.dxrkfuture.usbhuskplayer.services.LibraryScanScheduler
-import com.dxrkfuture.usbhuskplayer.ui.components.HairlineDivider
+import com.dxrkfuture.usbhuskplayer.ui.components.AppBackdropLayer
+import com.dxrkfuture.usbhuskplayer.ui.theme.AccentMode
 import com.dxrkfuture.usbhuskplayer.ui.theme.AlsaPlayerTheme
+import com.dxrkfuture.usbhuskplayer.ui.theme.AppThemeMode
+import com.dxrkfuture.usbhuskplayer.ui.theme.AppearanceManager
+import com.dxrkfuture.usbhuskplayer.ui.theme.BackgroundPreset
 import com.dxrkfuture.usbhuskplayer.ui.theme.CoverPalette
+import com.dxrkfuture.usbhuskplayer.ui.theme.CustomBgSource
 import com.dxrkfuture.usbhuskplayer.ui.theme.HuskDarkCard
 import com.dxrkfuture.usbhuskplayer.ui.theme.HuskDarkContainer
 import com.dxrkfuture.usbhuskplayer.ui.theme.HuskDarkContainerHigh
 import com.dxrkfuture.usbhuskplayer.ui.theme.HuskDarkContainerHighest
-import com.dxrkfuture.usbhuskplayer.ui.theme.HuskSoftWhite
+import com.dxrkfuture.usbhuskplayer.ui.theme.LocalCoverAccent
+import com.dxrkfuture.usbhuskplayer.ui.theme.LocalCoverPalette
 import com.dxrkfuture.usbhuskplayer.ui.theme.LocalDynamicAccent
+import com.dxrkfuture.usbhuskplayer.ui.theme.LocalIsDarkTheme
+import com.dxrkfuture.usbhuskplayer.ui.theme.contrastingInk
 import com.dxrkfuture.usbhuskplayer.ui.theme.extractCoverPalette
+import com.dxrkfuture.usbhuskplayer.ui.theme.getOrCreateAmbientBlur
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -309,6 +319,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         AppLanguageManager.syncFromAppCompat(this)
         DebugModule.getInstance().initialize(applicationContext)
+        AppearanceManager.init(applicationContext)
         GlobalUtils.initDatabase(applicationContext)
         BackupManager.startAutoBackupObserver(applicationContext)
         DspChainManager.initialize(applicationContext)
@@ -339,7 +350,11 @@ class MainActivity : AppCompatActivity() {
 
         enableEdgeToEdge()
         setContent {
-            AlsaPlayerTheme {
+            val appearance by AppearanceManager.settings.collectAsState()
+            AlsaPlayerTheme(
+                themeMode = appearance.themeMode,
+                useMonet = appearance.accentMode == AccentMode.MONET
+            ) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     HuskPlayerApp()
                 }
@@ -571,19 +586,31 @@ private fun MainScaffold(
 
     val bottomPadding = if (showMiniPlayer) 96.dp else 16.dp
 
+    val appearance by AppearanceManager.settings.collectAsState()
     var coverPalette by remember { mutableStateOf(CoverPalette()) }
-    LaunchedEffect(currentTrack?.path) {
+    var blurredCover by remember { mutableStateOf<ImageBitmap?>(null) }
+    val needsBlurBitmap = appearance.backgroundPreset == BackgroundPreset.AMBIENT_BLUR ||
+        (appearance.backgroundPreset == BackgroundPreset.CUSTOM &&
+            appearance.customSource == CustomBgSource.COVER_BLUR)
+
+    LaunchedEffect(currentTrack?.path, needsBlurBitmap) {
         val tr = currentTrack
-        coverPalette = if (tr == null) {
-            CoverPalette()
+        if (tr == null) {
+            coverPalette = CoverPalette()
+            blurredCover = null
         } else {
             val thumb = withContext(Dispatchers.IO) {
                 ImageUtils.getCoverThumbnail(context, tr.path, tr.metadata["coverPath"])
             }
-            extractCoverPalette(thumb)
+            coverPalette = extractCoverPalette(thumb)
+            blurredCover = if (needsBlurBitmap) {
+                getOrCreateAmbientBlur(tr.path, thumb)
+            } else {
+                null
+            }
         }
     }
-    val animatedAccent by animateColorAsState(
+    val animatedCoverAccent by animateColorAsState(
         targetValue = coverPalette.accent,
         animationSpec = tween(durationMillis = 500),
         label = "globalDynamicAccent"
@@ -664,28 +691,45 @@ private fun MainScaffold(
     }
     val sheetCornerShape = remember { RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp) }
 
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
     val baseScheme = MaterialTheme.colorScheme
-    val amoledBase = Color(0xFF0A0B0E)
-    val tintedColorScheme = if (isDark && currentTrack != null) {
-        baseScheme.copy(
-            background = lerp(amoledBase, animatedAccent, 0.045f),
-            surface = lerp(amoledBase, animatedAccent, 0.045f),
-            surfaceContainerLowest = lerp(Color(0xFF07080B), animatedAccent, 0.04f),
-            surfaceContainerLow = lerp(HuskDarkCard, animatedAccent, 0.05f),
-            surfaceContainer = lerp(HuskDarkContainer, animatedAccent, 0.055f),
-            surfaceContainerHigh = lerp(HuskDarkContainerHigh, animatedAccent, 0.06f),
-            surfaceContainerHighest = lerp(HuskDarkContainerHighest, animatedAccent, 0.06f),
-            primaryContainer = lerp(Color(0xFF23252E), animatedAccent, 0.14f)
-        )
+    val useCoverAccentInApp = appearance.accentMode == AccentMode.COVER
+    val activeAccent = if (useCoverAccentInApp) animatedCoverAccent else baseScheme.primary
+    val tintedColorScheme = if (useCoverAccentInApp && currentTrack != null) {
+        val tintStrength = if (appearance.themeMode == AppThemeMode.AMOLED) 0f else 0.03f
+        if (isDark) {
+            baseScheme.copy(
+                primary = animatedCoverAccent,
+                onPrimary = contrastingInk(animatedCoverAccent),
+                background = if (tintStrength > 0f) lerp(Color(0xFF0A0B0E), animatedCoverAccent, tintStrength) else baseScheme.background,
+                surface = if (tintStrength > 0f) lerp(Color(0xFF0A0B0E), animatedCoverAccent, tintStrength) else baseScheme.surface,
+                surfaceContainerLowest = lerp(baseScheme.surfaceContainerLowest, animatedCoverAccent, 0.04f),
+                surfaceContainerLow = lerp(baseScheme.surfaceContainerLow, animatedCoverAccent, 0.05f),
+                surfaceContainer = lerp(baseScheme.surfaceContainer, animatedCoverAccent, 0.06f),
+                surfaceContainerHigh = lerp(baseScheme.surfaceContainerHigh, animatedCoverAccent, 0.08f),
+                surfaceContainerHighest = lerp(baseScheme.surfaceContainerHighest, animatedCoverAccent, 0.09f),
+                primaryContainer = lerp(baseScheme.primaryContainer, animatedCoverAccent, 0.22f),
+                onPrimaryContainer = contrastingInk(lerp(baseScheme.primaryContainer, animatedCoverAccent, 0.22f))
+            )
+        } else {
+            baseScheme.copy(
+                primary = animatedCoverAccent,
+                onPrimary = contrastingInk(animatedCoverAccent),
+                surfaceContainerLowest = lerp(baseScheme.surfaceContainerLowest, animatedCoverAccent, 0.03f),
+                surfaceContainerLow = lerp(baseScheme.surfaceContainerLow, animatedCoverAccent, 0.04f),
+                surfaceContainer = lerp(baseScheme.surfaceContainer, animatedCoverAccent, 0.05f),
+                surfaceContainerHigh = lerp(baseScheme.surfaceContainerHigh, animatedCoverAccent, 0.07f),
+                surfaceContainerHighest = lerp(baseScheme.surfaceContainerHighest, animatedCoverAccent, 0.08f),
+                primaryContainer = lerp(baseScheme.primaryContainer, animatedCoverAccent, 0.20f),
+                onPrimaryContainer = contrastingInk(lerp(baseScheme.primaryContainer, animatedCoverAccent, 0.20f))
+            )
+        }
     } else {
         baseScheme
     }
-    val navSelectedColor = if (isDark) {
-        lerp(HuskSoftWhite, animatedAccent, 0.45f)
-    } else {
-        baseScheme.onBackground
-    }
+    val hasCustomBackdrop = showChrome && appearance.backgroundPreset != BackgroundPreset.CLEAN
+    val chromeContainerColor = if (hasCustomBackdrop) Color.Transparent else tintedColorScheme.background
+    val navSelectedColor = activeAccent
 
     MaterialTheme(
         colorScheme = tintedColorScheme,
@@ -693,14 +737,26 @@ private fun MainScaffold(
     ) {
         CompositionLocalProvider(
             LocalBottomContentPadding provides bottomPadding,
-            LocalDynamicAccent provides animatedAccent
+            LocalDynamicAccent provides activeAccent,
+            LocalCoverAccent provides animatedCoverAccent,
+            LocalCoverPalette provides coverPalette
         ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
                 .clipToBounds()
                 .onSizeChanged { containerHeightPx = it.height.toFloat() }
         ) {
+            if (hasCustomBackdrop) {
+                AppBackdropLayer(
+                    appearance = appearance,
+                    coverPalette = coverPalette,
+                    blurredCover = blurredCover,
+                    hasTrack = currentTrack != null,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             if (!showChrome) {
                 // Fullscreen routes: SETUP
                 navHostContent(deviceId)
@@ -715,7 +771,7 @@ private fun MainScaffold(
                         }
                 ) {
                     NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.background
+                        containerColor = chromeContainerColor
                     ) {
                         Spacer(Modifier.weight(1f))
                         navItems.forEach { item ->
@@ -796,9 +852,8 @@ private fun MainScaffold(
                     ) {
                         navHostContent(deviceId)
                     }
-                    HairlineDivider()
                     NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.background,
+                        containerColor = chromeContainerColor,
                         tonalElevation = 0.dp
                     ) {
                         navItems.forEach { item ->

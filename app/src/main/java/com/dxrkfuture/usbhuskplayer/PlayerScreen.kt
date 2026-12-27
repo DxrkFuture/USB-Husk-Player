@@ -4,13 +4,11 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.widget.Toast
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -18,7 +16,6 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -69,19 +66,26 @@ import com.dxrkfuture.usbhuskplayer.Utils.LibraryGroupingUtils
 import com.dxrkfuture.usbhuskplayer.Utils.PlayerController
 import com.dxrkfuture.usbhuskplayer.Utils.RepeatMode
 import com.dxrkfuture.usbhuskplayer.Utils.logError
+import com.dxrkfuture.usbhuskplayer.ui.components.AppBackdropLayer
 import com.dxrkfuture.usbhuskplayer.ui.components.HairlineDivider
 import com.dxrkfuture.usbhuskplayer.ui.components.HuskPill
 import com.dxrkfuture.usbhuskplayer.ui.components.PressableIconButton
 import com.dxrkfuture.usbhuskplayer.ui.components.pressScale
-import com.dxrkfuture.usbhuskplayer.ui.theme.CoverPalette
+import com.dxrkfuture.usbhuskplayer.ui.theme.AccentMode
+import com.dxrkfuture.usbhuskplayer.ui.theme.AppearanceManager
+import com.dxrkfuture.usbhuskplayer.ui.theme.BackgroundPreset
 import com.dxrkfuture.usbhuskplayer.ui.theme.HuskDarkBg
 import com.dxrkfuture.usbhuskplayer.ui.theme.HuskDarkInk
 import com.dxrkfuture.usbhuskplayer.ui.theme.HuskMilkySurface
 import com.dxrkfuture.usbhuskplayer.ui.theme.HuskMiniPlayerDark
 import com.dxrkfuture.usbhuskplayer.ui.theme.HuskMutedText
 import com.dxrkfuture.usbhuskplayer.ui.theme.HuskSoftWhite
+import com.dxrkfuture.usbhuskplayer.ui.theme.LocalCoverAccent
+import com.dxrkfuture.usbhuskplayer.ui.theme.LocalCoverPalette
 import com.dxrkfuture.usbhuskplayer.ui.theme.LocalDynamicAccent
-import com.dxrkfuture.usbhuskplayer.ui.theme.extractCoverPalette
+import com.dxrkfuture.usbhuskplayer.ui.theme.LocalIsDarkTheme
+import com.dxrkfuture.usbhuskplayer.ui.theme.contrastingInk
+import com.dxrkfuture.usbhuskplayer.ui.theme.getOrCreateAmbientBlur
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -111,7 +115,12 @@ fun MiniPlayer(
     val onVerticalDragState by rememberUpdatedState(onVerticalDrag)
     val onVerticalDragEndState by rememberUpdatedState(onVerticalDragEnd)
     val latestDeviceId by rememberUpdatedState(deviceId)
+    val appearance by AppearanceManager.settings.collectAsState()
+    val coverAccent = LocalCoverAccent.current
+    val coverPalette = LocalCoverPalette.current
     val dynamicAccent = LocalDynamicAccent.current
+    val useWarmMiniColor = appearance.playerCoverEffects || appearance.accentMode == AccentMode.COVER
+    val miniAccent = if (useWarmMiniColor) coverAccent else dynamicAccent
 
     if (currentTrack == null) return
 
@@ -140,16 +149,15 @@ fun MiniPlayer(
         }
     }
 
-    val isDark = isSystemInDarkTheme()
-    val solidBg = if (isDark) {
-        lerp(HuskMiniPlayerDark, dynamicAccent, 0.055f)
-    } else {
-        lerp(Color(0xFFF3F4F8), dynamicAccent, 0.04f)
-    }
-    val borderColor = if (isDark) {
-        lerp(Color.White, dynamicAccent, 0.35f).copy(alpha = 0.09f)
-    } else {
-        Color.Black.copy(alpha = 0.08f)
+    val isDark = LocalIsDarkTheme.current
+    val solidBg = when {
+        useWarmMiniColor && isDark -> lerp(
+            lerp(HuskMiniPlayerDark, coverPalette.primaryBg, 0.20f),
+            coverAccent,
+            0.06f
+        )
+        useWarmMiniColor && !isDark -> lerp(Color(0xFFF3F4F8), coverAccent, 0.08f)
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
 
     Surface(
@@ -157,7 +165,7 @@ fun MiniPlayer(
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .graphicsLayer { translationX = swipeOffsetX.value }
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .pointerInput(track.path) {
                 val touchSlop = viewConfig.touchSlop
                 val upThreshold = 40.dp.toPx()
@@ -237,11 +245,10 @@ fun MiniPlayer(
                 )
             }
             .clickable(onClick = onExpand),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = solidBg,
-        border = BorderStroke(0.5.dp, borderColor),
         tonalElevation = 0.dp,
-        shadowElevation = 6.dp
+        shadowElevation = 4.dp
     ) {
         Column(Modifier.fillMaxWidth()) {
             Row(
@@ -332,18 +339,22 @@ fun MiniPlayer(
                 }
             }
 
-            // Thin 2dp dynamic-accent progress strip along the bottom edge
+            // Soft inset progress strip along the bottom
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.dp)
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 4.dp)
+                    .height(2.5.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(progressFraction)
                         .fillMaxHeight()
-                        .background(dynamicAccent)
+                        .clip(CircleShape)
+                        .background(miniAccent)
                 )
             }
         }
@@ -385,7 +396,17 @@ fun ExpandedPlayer(
     val scope = rememberCoroutineScope()
     val config = LocalConfiguration.current
     val isLandscape = config.screenWidthDp > config.screenHeightDp
-    val dynamicAccent = LocalDynamicAccent.current
+    val appearance by AppearanceManager.settings.collectAsState()
+    val isDark = LocalIsDarkTheme.current
+    val coverEffects = appearance.playerCoverEffects
+    val coverAccent = LocalCoverAccent.current
+    val coverPalette = LocalCoverPalette.current
+    val dynamicAccent = if (coverEffects) coverAccent else MaterialTheme.colorScheme.primary
+    val useDarkPlayerChrome = coverEffects || isDark
+    val fgInk = if (coverEffects) HuskSoftWhite else MaterialTheme.colorScheme.onBackground
+    val mutedInk = if (coverEffects) HuskMutedText else MaterialTheme.colorScheme.onSurfaceVariant
+    val playBtnColor = if (coverEffects) lerp(HuskMilkySurface, dynamicAccent, 0.72f) else dynamicAccent
+    val playIconInk = contrastingInk(playBtnColor)
 
     val track = currentTrack
     LaunchedEffect(track == null) {
@@ -483,7 +504,7 @@ fun ExpandedPlayer(
             metadata = db.audioMetadataDao().getMetadata(track.path)
             val bmp = ImageUtils.getCoverForPlayer(context, track.path, track.metadata["coverPath"])
             val coverImg = bmp?.asImageBitmap()
-            val blurredImg = bmp?.let { createAmbientBlurredBitmap(it)?.asImageBitmap() }
+            val blurredImg = getOrCreateAmbientBlur(track.path, bmp)
             playerVisualsCache.put(track.path, CachedPlayerVisuals(coverImg, blurredImg))
             blurredBg = blurredImg
         }
@@ -510,56 +531,64 @@ fun ExpandedPlayer(
     }
 
     BoxWithConstraints(
-        modifier = modifier.background(HuskDarkBg)
+        modifier = modifier.background(if (coverEffects) HuskDarkBg else MaterialTheme.colorScheme.background)
     ) {
-        // 1. Pre-blurred cached cover bitmap
-        Crossfade(
-            targetState = blurredBg,
-            animationSpec = tween(durationMillis = 360),
-            label = "ambientCoverBg",
-            modifier = Modifier.fillMaxSize()
-        ) { bgImg ->
-            if (bgImg != null) {
-                Image(
-                    bitmap = bgImg,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                    filterQuality = FilterQuality.Low
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    Color(0xFF282016),
-                                    Color(0xFF13151C),
-                                    HuskDarkBg
+        if (coverEffects) {
+            // 1. Pre-blurred cached cover bitmap
+            Crossfade(
+                targetState = blurredBg,
+                animationSpec = tween(durationMillis = 360),
+                label = "ambientCoverBg",
+                modifier = Modifier.fillMaxSize()
+            ) { bgImg ->
+                if (bgImg != null) {
+                    Image(
+                        bitmap = bgImg,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                        filterQuality = FilterQuality.Low
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        Color(0xFF282016),
+                                        Color(0xFF13151C),
+                                        HuskDarkBg
+                                    )
                                 )
                             )
-                        )
-                )
+                    )
+                }
             }
+
+            // 2. Static dark ambient gradient overlay (zero allocations per frame)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(gradientOverlay)
+            )
+        } else if (appearance.backgroundPreset != BackgroundPreset.CLEAN) {
+            AppBackdropLayer(
+                appearance = appearance,
+                coverPalette = coverPalette,
+                blurredCover = blurredBg,
+                hasTrack = true,
+                modifier = Modifier.fillMaxSize()
+            )
         }
 
-        // 2. Static dark ambient gradient overlay (zero allocations per frame)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(gradientOverlay)
-        )
-
         // 3. Adaptive foreground content
-        BoxWithConstraints(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = contentAlphaProvider() }
                 .windowInsetsPadding(WindowInsets.systemBars)
         ) {
-            val isCompactHeight = maxHeight < 680.dp
-
             // Top bar: collapse arrow center, menu right
             Box(
                 Modifier
@@ -574,7 +603,7 @@ fun ExpandedPlayer(
                         Icons.Default.KeyboardArrowDown,
                         stringResource(R.string.player_collapse),
                         Modifier.size(30.dp),
-                        tint = HuskSoftWhite.copy(alpha = 0.80f)
+                        tint = fgInk.copy(alpha = 0.80f)
                     )
                 }
                 Box(Modifier.align(Alignment.CenterEnd)) {
@@ -582,7 +611,7 @@ fun ExpandedPlayer(
                         Icon(
                             Icons.Default.MoreVert,
                             stringResource(R.string.common_menu),
-                            tint = HuskSoftWhite.copy(alpha = 0.84f)
+                            tint = fgInk.copy(alpha = 0.84f)
                         )
                     }
                     DropdownMenu(
@@ -635,222 +664,242 @@ fun ExpandedPlayer(
                 }
             }
 
-            if (isLandscape) {
-                val coverSide = minOf(maxHeight - 76.dp, maxWidth * 0.38f).coerceAtLeast(140.dp)
-                Row(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(start = 28.dp, end = 28.dp, top = 42.dp, bottom = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CoverCarouselPager(
-                        pagerState = pagerState,
-                        tracks = pagerTracks,
-                        activeIndex = safeIndex,
-                        coverSide = coverSide,
-                        horizontalEdgePadding = 0.dp,
-                        coverPlayScaleProvider = { coverScale },
-                        modifier = Modifier.size(coverSide)
-                    )
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                val isCompactHeight = maxHeight < 620.dp
 
-                    Spacer(Modifier.width(32.dp))
+                if (isLandscape) {
+                    val coverSide = minOf(maxHeight - 28.dp, maxWidth * 0.38f).coerceAtLeast(140.dp)
+                    Row(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(start = 28.dp, end = 28.dp, top = 4.dp, bottom = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CoverCarouselPager(
+                            pagerState = pagerState,
+                            tracks = pagerTracks,
+                            activeIndex = safeIndex,
+                            coverSide = coverSide,
+                            horizontalEdgePadding = 0.dp,
+                            coverPlayScaleProvider = { coverScale },
+                            modifier = Modifier.size(coverSide)
+                        )
+
+                        Spacer(Modifier.width(32.dp))
+
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            TitleWithFavoriteBlock(
+                                title = track.name,
+                                artist = displayArtist(track.metadata["artist"]),
+                                isFavorite = isFavorite,
+                                foregroundColor = fgInk,
+                                mutedColor = mutedInk,
+                                onArtistClick = { showArtistSheet = true },
+                                onToggleFavorite = {
+                                    scope.launch {
+                                        val added = PlayerController.toggleFavorite(track.path, context)
+                                        Toast.makeText(
+                                            context,
+                                            AppLanguageManager.getString(
+                                                context,
+                                                if (added) R.string.library_toast_added_favorite
+                                                else R.string.library_toast_removed_favorite
+                                            ),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            PlaybackSeekBar(
+                                showTimeLabels = true,
+                                activeColor = dynamicAccent,
+                                inactiveColor = fgInk.copy(alpha = 0.18f),
+                                labelColor = mutedInk,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                AudioSpecLine(
+                                    track = track,
+                                    metadata = metadata,
+                                    isPlaying = isPlaying,
+                                    onOpenPath = { showPath = true },
+                                    onAmbientDark = useDarkPlayerChrome
+                                )
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            TransportRow(
+                                isPlaying = isPlaying,
+                                foregroundColor = fgInk,
+                                playButtonColor = playBtnColor,
+                                playIconColor = playIconInk,
+                                onPrev = {
+                                    scope.launch {
+                                        try { PlayerController.playPrevious(deviceId, context) }
+                                        catch (e: Exception) { logError("prev", e) }
+                                    }
+                                },
+                                onToggle = {
+                                    scope.launch {
+                                        try { PlayerController.togglePlayPause(deviceId, context) }
+                                        catch (e: Exception) { logError("toggle", e) }
+                                    }
+                                },
+                                onNext = {
+                                    scope.launch {
+                                        try { PlayerController.playNext(deviceId, context) }
+                                        catch (e: Exception) { logError("next", e) }
+                                    }
+                                },
+                                compact = true
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            SecondaryActionsRow(
+                                isShuffle = isShuffle,
+                                isDspActive = isDspActive,
+                                repeatMode = repeatMode,
+                                accentColor = dynamicAccent,
+                                mutedColor = mutedInk,
+                                onToggleShuffle = { PlayerController.toggleShuffle() },
+                                onOpenDspPath = { showPath = true },
+                                onOpenQueue = { showQueue = true },
+                                onCycleRepeat = { PlayerController.cycleRepeatMode() }
+                            )
+                        }
+                    }
+                } else {
+                    // Portrait: edge-to-edge HorizontalPager carousel + adaptive cover size
+                    val heightRatio = if (isCompactHeight) 0.43f else 0.47f
+                    val coverSide = minOf(maxWidth - 36.dp, maxHeight * heightRatio).coerceAtLeast(150.dp)
+                    val edgePad = ((maxWidth - coverSide) / 2).coerceAtLeast(18.dp)
+                    val transportGap = if (isCompactHeight) 12.dp else 16.dp
 
                     Column(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                        verticalArrangement = Arrangement.Center
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = 2.dp, bottom = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        TitleWithFavoriteBlock(
-                            title = track.name,
-                            artist = displayArtist(track.metadata["artist"]),
-                            isFavorite = isFavorite,
-                            onArtistClick = { showArtistSheet = true },
-                            onToggleFavorite = {
-                                scope.launch {
-                                    val added = PlayerController.toggleFavorite(track.path, context)
-                                    Toast.makeText(
-                                        context,
-                                        AppLanguageManager.getString(
+                        Spacer(Modifier.weight(0.15f))
+
+                        CoverCarouselPager(
+                            pagerState = pagerState,
+                            tracks = pagerTracks,
+                            activeIndex = safeIndex,
+                            coverSide = coverSide,
+                            horizontalEdgePadding = edgePad,
+                            coverPlayScaleProvider = { coverScale },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(coverSide)
+                        )
+
+                        Spacer(Modifier.weight(0.28f))
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            TitleWithFavoriteBlock(
+                                title = track.name,
+                                artist = displayArtist(track.metadata["artist"]),
+                                isFavorite = isFavorite,
+                                foregroundColor = fgInk,
+                                mutedColor = mutedInk,
+                                onArtistClick = { showArtistSheet = true },
+                                onToggleFavorite = {
+                                    scope.launch {
+                                        val added = PlayerController.toggleFavorite(track.path, context)
+                                        Toast.makeText(
                                             context,
-                                            if (added) R.string.library_toast_added_favorite
-                                            else R.string.library_toast_removed_favorite
-                                        ),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                            AppLanguageManager.getString(
+                                                context,
+                                                if (added) R.string.library_toast_added_favorite
+                                                else R.string.library_toast_removed_favorite
+                                            ),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                 }
-                            }
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        PlaybackSeekBar(
-                            showTimeLabels = true,
-                            activeColor = dynamicAccent,
-                            inactiveColor = HuskSoftWhite.copy(alpha = 0.18f),
-                            labelColor = HuskMutedText,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            )
+
+                            Spacer(Modifier.height(if (isCompactHeight) 12.dp else 16.dp))
+
+                            PlaybackSeekBar(
+                                showTimeLabels = true,
+                                activeColor = dynamicAccent,
+                                inactiveColor = fgInk.copy(alpha = 0.18f),
+                                labelColor = mutedInk,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Spacer(Modifier.height(8.dp))
+
                             AudioSpecLine(
                                 track = track,
                                 metadata = metadata,
                                 isPlaying = isPlaying,
                                 onOpenPath = { showPath = true },
-                                onAmbientDark = true
+                                onAmbientDark = useDarkPlayerChrome
+                            )
+
+                            Spacer(Modifier.height(transportGap))
+
+                            TransportRow(
+                                isPlaying = isPlaying,
+                                foregroundColor = fgInk,
+                                playButtonColor = playBtnColor,
+                                playIconColor = playIconInk,
+                                onPrev = {
+                                    scope.launch {
+                                        try { PlayerController.playPrevious(deviceId, context) }
+                                        catch (e: Exception) { logError("prev", e) }
+                                    }
+                                },
+                                onToggle = {
+                                    scope.launch {
+                                        try { PlayerController.togglePlayPause(deviceId, context) }
+                                        catch (e: Exception) { logError("toggle", e) }
+                                    }
+                                },
+                                onNext = {
+                                    scope.launch {
+                                        try { PlayerController.playNext(deviceId, context) }
+                                        catch (e: Exception) { logError("next", e) }
+                                    }
+                                },
+                                compact = isCompactHeight
+                            )
+
+                            Spacer(Modifier.height(if (isCompactHeight) 10.dp else 14.dp))
+
+                            SecondaryActionsRow(
+                                isShuffle = isShuffle,
+                                isDspActive = isDspActive,
+                                repeatMode = repeatMode,
+                                accentColor = dynamicAccent,
+                                mutedColor = mutedInk,
+                                onToggleShuffle = { PlayerController.toggleShuffle() },
+                                onOpenDspPath = { showPath = true },
+                                onOpenQueue = { showQueue = true },
+                                onCycleRepeat = { PlayerController.cycleRepeatMode() }
                             )
                         }
-                        Spacer(Modifier.height(12.dp))
-                        TransportRow(
-                            isPlaying = isPlaying,
-                            onPrev = {
-                                scope.launch {
-                                    try { PlayerController.playPrevious(deviceId, context) }
-                                    catch (e: Exception) { logError("prev", e) }
-                                }
-                            },
-                            onToggle = {
-                                scope.launch {
-                                    try { PlayerController.togglePlayPause(deviceId, context) }
-                                    catch (e: Exception) { logError("toggle", e) }
-                                }
-                            },
-                            onNext = {
-                                scope.launch {
-                                    try { PlayerController.playNext(deviceId, context) }
-                                    catch (e: Exception) { logError("next", e) }
-                                }
-                            },
-                            compact = true
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        SecondaryActionsRow(
-                            isShuffle = isShuffle,
-                            isDspActive = isDspActive,
-                            repeatMode = repeatMode,
-                            accentColor = dynamicAccent,
-                            onToggleShuffle = { PlayerController.toggleShuffle() },
-                            onOpenDspPath = { showPath = true },
-                            onOpenQueue = { showQueue = true },
-                            onCycleRepeat = { PlayerController.cycleRepeatMode() }
-                        )
+
+                        Spacer(Modifier.weight(0.12f))
                     }
-                }
-            } else {
-                // Portrait: edge-to-edge HorizontalPager carousel + adaptive cover size (<= 40% height)
-                val heightRatio = if (isCompactHeight) 0.36f else 0.40f
-                val coverSide = minOf(maxWidth - 48.dp, maxHeight * heightRatio).coerceAtLeast(150.dp)
-                val edgePad = ((maxWidth - coverSide) / 2).coerceAtLeast(24.dp)
-                val transportGap = if (isCompactHeight) 14.dp else 18.dp
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = 46.dp, bottom = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Spacer(Modifier.weight(0.5f))
-
-                    CoverCarouselPager(
-                        pagerState = pagerState,
-                        tracks = pagerTracks,
-                        activeIndex = safeIndex,
-                        coverSide = coverSide,
-                        horizontalEdgePadding = edgePad,
-                        coverPlayScaleProvider = { coverScale },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(coverSide)
-                    )
-
-                    Spacer(Modifier.weight(0.45f))
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        TitleWithFavoriteBlock(
-                            title = track.name,
-                            artist = displayArtist(track.metadata["artist"]),
-                            isFavorite = isFavorite,
-                            onArtistClick = { showArtistSheet = true },
-                            onToggleFavorite = {
-                                scope.launch {
-                                    val added = PlayerController.toggleFavorite(track.path, context)
-                                    Toast.makeText(
-                                        context,
-                                        AppLanguageManager.getString(
-                                            context,
-                                            if (added) R.string.library_toast_added_favorite
-                                            else R.string.library_toast_removed_favorite
-                                        ),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            }
-                        )
-
-                        Spacer(Modifier.height(if (isCompactHeight) 12.dp else 16.dp))
-
-                        PlaybackSeekBar(
-                            showTimeLabels = true,
-                            activeColor = dynamicAccent,
-                            inactiveColor = HuskSoftWhite.copy(alpha = 0.18f),
-                            labelColor = HuskMutedText,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Spacer(Modifier.height(8.dp))
-
-                        AudioSpecLine(
-                            track = track,
-                            metadata = metadata,
-                            isPlaying = isPlaying,
-                            onOpenPath = { showPath = true },
-                            onAmbientDark = true
-                        )
-
-                        Spacer(Modifier.height(transportGap))
-
-                        TransportRow(
-                            isPlaying = isPlaying,
-                            onPrev = {
-                                scope.launch {
-                                    try { PlayerController.playPrevious(deviceId, context) }
-                                    catch (e: Exception) { logError("prev", e) }
-                                }
-                            },
-                            onToggle = {
-                                scope.launch {
-                                    try { PlayerController.togglePlayPause(deviceId, context) }
-                                    catch (e: Exception) { logError("toggle", e) }
-                                }
-                            },
-                            onNext = {
-                                scope.launch {
-                                    try { PlayerController.playNext(deviceId, context) }
-                                    catch (e: Exception) { logError("next", e) }
-                                }
-                            },
-                            compact = isCompactHeight
-                        )
-
-                        Spacer(Modifier.height(if (isCompactHeight) 10.dp else 14.dp))
-
-                        SecondaryActionsRow(
-                            isShuffle = isShuffle,
-                            isDspActive = isDspActive,
-                            repeatMode = repeatMode,
-                            accentColor = dynamicAccent,
-                            onToggleShuffle = { PlayerController.toggleShuffle() },
-                            onOpenDspPath = { showPath = true },
-                            onOpenQueue = { showQueue = true },
-                            onCycleRepeat = { PlayerController.cycleRepeatMode() }
-                        )
-                    }
-
-                    Spacer(Modifier.weight(0.25f))
                 }
             }
         }
@@ -1007,6 +1056,8 @@ private fun TitleWithFavoriteBlock(
     title: String,
     artist: String,
     isFavorite: Boolean,
+    foregroundColor: Color,
+    mutedColor: Color,
     onArtistClick: () -> Unit,
     onToggleFavorite: () -> Unit
 ) {
@@ -1018,7 +1069,7 @@ private fun TitleWithFavoriteBlock(
             Text(
                 text = title,
                 style = MaterialTheme.typography.headlineSmall,
-                color = HuskSoftWhite,
+                color = foregroundColor,
                 maxLines = 1,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1035,7 +1086,7 @@ private fun TitleWithFavoriteBlock(
                 Text(
                     text = artist,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = HuskMutedText,
+                    color = mutedColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
@@ -1044,7 +1095,7 @@ private fun TitleWithFavoriteBlock(
                 Icon(
                     imageVector = Icons.Default.ChevronRight,
                     contentDescription = stringResource(R.string.player_open_artist),
-                    tint = HuskMutedText.copy(alpha = 0.78f),
+                    tint = mutedColor.copy(alpha = 0.78f),
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -1054,12 +1105,12 @@ private fun TitleWithFavoriteBlock(
             onClick = onToggleFavorite,
             modifier = Modifier.size(42.dp),
             pressedScale = 0.90f,
-            containerColor = HuskSoftWhite.copy(alpha = if (isFavorite) 0.12f else 0.07f)
+            containerColor = foregroundColor.copy(alpha = if (isFavorite) 0.12f else 0.07f)
         ) {
             Icon(
                 imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                 contentDescription = stringResource(R.string.player_favorite),
-                tint = if (isFavorite) Color(0xFFE06C75) else HuskSoftWhite.copy(alpha = 0.82f),
+                tint = if (isFavorite) Color(0xFFE06C75) else foregroundColor.copy(alpha = 0.82f),
                 modifier = Modifier.size(21.dp)
             )
         }
@@ -1154,6 +1205,7 @@ private fun SecondaryActionsRow(
     isDspActive: Boolean,
     repeatMode: RepeatMode,
     accentColor: Color,
+    mutedColor: Color,
     onToggleShuffle: () -> Unit,
     onOpenDspPath: () -> Unit,
     onOpenQueue: () -> Unit,
@@ -1166,34 +1218,34 @@ private fun SecondaryActionsRow(
     ) {
         PressableIconButton(
             onClick = onToggleShuffle,
-            modifier = Modifier.size(44.dp),
+            modifier = Modifier.size(48.dp),
             pressedScale = 0.92f
         ) {
             Icon(
                 Icons.Default.Shuffle,
                 contentDescription = stringResource(R.string.player_shuffle),
-                tint = if (isShuffle) accentColor else HuskMutedText,
-                modifier = Modifier.size(22.dp)
+                tint = if (isShuffle) accentColor else mutedColor,
+                modifier = Modifier.size(25.dp)
             )
         }
 
         PressableIconButton(
             onClick = onOpenDspPath,
-            modifier = Modifier.size(44.dp),
+            modifier = Modifier.size(48.dp),
             pressedScale = 0.92f
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     Icons.Default.Tune,
                     contentDescription = stringResource(R.string.player_dsp_path),
-                    tint = if (isDspActive) accentColor else HuskMutedText,
-                    modifier = Modifier.size(22.dp)
+                    tint = if (isDspActive) accentColor else mutedColor,
+                    modifier = Modifier.size(25.dp)
                 )
                 if (isDspActive) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .offset(x = 2.dp, y = (-2).dp)
+                            .offset(x = 3.dp, y = (-3).dp)
                             .size(6.dp)
                             .clip(CircleShape)
                             .background(accentColor)
@@ -1204,20 +1256,20 @@ private fun SecondaryActionsRow(
 
         PressableIconButton(
             onClick = onOpenQueue,
-            modifier = Modifier.size(44.dp),
+            modifier = Modifier.size(48.dp),
             pressedScale = 0.92f
         ) {
             Icon(
                 Icons.AutoMirrored.Filled.QueueMusic,
                 contentDescription = stringResource(R.string.player_queue),
-                tint = HuskMutedText,
-                modifier = Modifier.size(22.dp)
+                tint = mutedColor,
+                modifier = Modifier.size(25.dp)
             )
         }
 
         PressableIconButton(
             onClick = onCycleRepeat,
-            modifier = Modifier.size(44.dp),
+            modifier = Modifier.size(48.dp),
             pressedScale = 0.92f
         ) {
             Icon(
@@ -1226,8 +1278,8 @@ private fun SecondaryActionsRow(
                     else -> Icons.Default.Repeat
                 },
                 contentDescription = stringResource(R.string.player_repeat),
-                tint = if (repeatMode != RepeatMode.OFF) accentColor else HuskMutedText,
-                modifier = Modifier.size(22.dp)
+                tint = if (repeatMode != RepeatMode.OFF) accentColor else mutedColor,
+                modifier = Modifier.size(25.dp)
             )
         }
     }
@@ -1388,15 +1440,18 @@ private fun CoverBlock(cover: ImageBitmap?, modifier: Modifier) {
 @Composable
 private fun TransportRow(
     isPlaying: Boolean,
+    foregroundColor: Color,
+    playButtonColor: Color,
+    playIconColor: Color,
     onPrev: () -> Unit,
     onToggle: () -> Unit,
     onNext: () -> Unit,
     compact: Boolean = false
 ) {
-    val sideBtnSize = if (compact) 48.dp else 56.dp
-    val sideIconSize = if (compact) 30.dp else 34.dp
-    val playBtnSize = if (compact) 60.dp else 68.dp
-    val playIconSize = if (compact) 28.dp else 34.dp
+    val sideBtnSize = if (compact) 50.dp else 58.dp
+    val sideIconSize = if (compact) 32.dp else 36.dp
+    val playBtnSize = if (compact) 64.dp else 76.dp
+    val playIconSize = if (compact) 30.dp else 38.dp
     val playInteraction = remember { MutableInteractionSource() }
 
     Row(
@@ -1414,15 +1469,15 @@ private fun TransportRow(
                 Icons.Default.SkipPrevious,
                 stringResource(R.string.player_previous),
                 Modifier.size(sideIconSize),
-                tint = if (PlayerController.hasPrev()) HuskSoftWhite
-                else HuskSoftWhite.copy(alpha = 0.25f)
+                tint = if (PlayerController.hasPrev()) foregroundColor
+                else foregroundColor.copy(alpha = 0.25f)
             )
         }
 
         Surface(
             shape = CircleShape,
-            color = HuskMilkySurface,
-            contentColor = HuskDarkInk,
+            color = playButtonColor,
+            contentColor = playIconColor,
             tonalElevation = 0.dp,
             shadowElevation = 4.dp,
             modifier = Modifier
@@ -1431,7 +1486,7 @@ private fun TransportRow(
                 .clip(CircleShape)
                 .clickable(
                     interactionSource = playInteraction,
-                    indication = ripple(bounded = true, color = HuskDarkInk),
+                    indication = ripple(bounded = true, color = playIconColor),
                     onClick = onToggle
                 )
         ) {
@@ -1442,7 +1497,7 @@ private fun TransportRow(
                         if (isPlaying) R.string.player_pause else R.string.player_play
                     ),
                     modifier = Modifier.size(playIconSize),
-                    tint = HuskDarkInk
+                    tint = playIconColor
                 )
             }
         }
@@ -1457,70 +1512,9 @@ private fun TransportRow(
                 Icons.Default.SkipNext,
                 stringResource(R.string.player_next),
                 Modifier.size(sideIconSize),
-                tint = if (PlayerController.hasNext()) HuskSoftWhite
-                else HuskSoftWhite.copy(alpha = 0.25f)
+                tint = if (PlayerController.hasNext()) foregroundColor
+                else foregroundColor.copy(alpha = 0.25f)
             )
         }
-    }
-}
-
-// ─── Zero-Lag 48x48 Box Blur for ambient background (computed once per track) ─
-
-private fun createAmbientBlurredBitmap(source: Bitmap): Bitmap? {
-    return try {
-        val w = 48
-        val h = 48
-        val scaled = Bitmap.createScaledBitmap(source, w, h, true)
-        val pixels = IntArray(w * h)
-        scaled.getPixels(pixels, 0, w, 0, 0, w, h)
-        if (scaled != source) scaled.recycle()
-
-        val temp = IntArray(w * h)
-        val radius = 5
-        val div = radius * 2 + 1
-
-        repeat(2) {
-            for (y in 0 until h) {
-                val rowOff = y * w
-                for (x in 0 until w) {
-                    var rSum = 0
-                    var gSum = 0
-                    var bSum = 0
-                    for (dx in -radius..radius) {
-                        val sx = (x + dx).coerceIn(0, w - 1)
-                        val px = pixels[rowOff + sx]
-                        rSum += (px shr 16) and 0xFF
-                        gSum += (px shr 8) and 0xFF
-                        bSum += px and 0xFF
-                    }
-                    temp[rowOff + x] = (0xFF shl 24) or
-                        ((rSum / div) shl 16) or
-                        ((gSum / div) shl 8) or
-                        (bSum / div)
-                }
-            }
-            for (x in 0 until w) {
-                for (y in 0 until h) {
-                    var rSum = 0
-                    var gSum = 0
-                    var bSum = 0
-                    for (dy in -radius..radius) {
-                        val sy = (y + dy).coerceIn(0, h - 1)
-                        val px = temp[sy * w + x]
-                        rSum += (px shr 16) and 0xFF
-                        gSum += (px shr 8) and 0xFF
-                        bSum += px and 0xFF
-                    }
-                    pixels[y * w + x] = (0xFF shl 24) or
-                        ((rSum / div) shl 16) or
-                        ((gSum / div) shl 8) or
-                        (bSum / div)
-                }
-            }
-        }
-
-        Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
-    } catch (_: Exception) {
-        null
     }
 }

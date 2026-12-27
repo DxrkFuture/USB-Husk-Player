@@ -8,9 +8,12 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,8 +52,13 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.dxrkfuture.usbhuskplayer.Utils.*
 import com.dxrkfuture.usbhuskplayer.ui.components.HairlineDivider
-import com.dxrkfuture.usbhuskplayer.ui.components.HuskScreenHeader
+import com.dxrkfuture.usbhuskplayer.ui.components.HuskPill
 import com.dxrkfuture.usbhuskplayer.ui.components.HuskSectionLabel
+import com.dxrkfuture.usbhuskplayer.ui.theme.AccentMode
+import com.dxrkfuture.usbhuskplayer.ui.theme.AppThemeMode
+import com.dxrkfuture.usbhuskplayer.ui.theme.AppearanceManager
+import com.dxrkfuture.usbhuskplayer.ui.theme.BackgroundPreset
+import com.dxrkfuture.usbhuskplayer.ui.theme.CustomBgSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -72,12 +80,9 @@ fun SettingsScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
     ) {
-        HuskScreenHeader(title = stringResource(R.string.settings_title))
-
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(10.dp))
 
         HuskSectionLabel(stringResource(R.string.settings_section_player))
         SettingsItem(
@@ -175,14 +180,41 @@ private fun SettingsItem(
 
 // ─── Personalization ──────────────────────────────────────────────────────────
 
+private val customBgSwatches = listOf(
+    0xFF2B4C7E.toInt(),
+    0xFF4B3F72.toInt(),
+    0xFF24553E.toInt(),
+    0xFF8C5E2A.toInt(),
+    0xFF7A2E3A.toInt(),
+    0xFF1F5F61.toInt(),
+    0xFF3F4A59.toInt(),
+    0xFF6B3759.toInt()
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PersonalizationSettings(onBack: () -> Unit) {
     val context = LocalContext.current
     val bottomPadding = LocalBottomContentPadding.current
 
+    val appearance by AppearanceManager.settings.collectAsState()
     val currentLanguage = remember(context) { AppLanguageManager.getCurrentLanguage(context) }
     var showLanguageDialog by remember { mutableStateOf(false) }
+    var showThemeDialog by remember { mutableStateOf(false) }
+    var showAccentDialog by remember { mutableStateOf(false) }
+
+    val currentThemeLabel = when (appearance.themeMode) {
+        AppThemeMode.SYSTEM -> stringResource(R.string.settings_theme_system)
+        AppThemeMode.DARK -> stringResource(R.string.settings_theme_dark)
+        AppThemeMode.AMOLED -> stringResource(R.string.settings_theme_amoled)
+        AppThemeMode.LIGHT -> stringResource(R.string.settings_theme_light)
+    }
+
+    val currentAccentLabel = when (appearance.accentMode) {
+        AccentMode.COVER -> stringResource(R.string.settings_accent_cover)
+        AccentMode.MONET -> stringResource(R.string.settings_accent_monet)
+        AccentMode.DEFAULT -> stringResource(R.string.settings_accent_default)
+    }
 
     val currentLanguageLabel = when (currentLanguage) {
         AppLanguage.SYSTEM -> stringResource(R.string.language_system_default)
@@ -210,11 +242,11 @@ fun PersonalizationSettings(onBack: () -> Unit) {
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                    containerColor = Color.Transparent
                 )
             )
         },
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = Color.Transparent
     ) { padding ->
         Column(
             Modifier
@@ -223,6 +255,182 @@ fun PersonalizationSettings(onBack: () -> Unit) {
                 .verticalScroll(rememberScrollState())
         ) {
             Spacer(Modifier.height(4.dp))
+            HuskSectionLabel(stringResource(R.string.settings_appearance_section))
+
+            SettingsItem(
+                icon = Icons.Default.DarkMode,
+                title = stringResource(R.string.settings_theme_title),
+                subtitle = currentThemeLabel,
+                onClick = { showThemeDialog = true }
+            )
+            HairlineDivider(startIndent = 56.dp, endIndent = 20.dp)
+            SettingsItem(
+                icon = Icons.Default.Palette,
+                title = stringResource(R.string.settings_accent_title),
+                subtitle = currentAccentLabel,
+                onClick = { showAccentDialog = true }
+            )
+            HairlineDivider(startIndent = 56.dp, endIndent = 20.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        AppearanceManager.update(context) {
+                            it.copy(playerCoverEffects = !it.playerCoverEffects)
+                        }
+                    }
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.Album,
+                    null,
+                    Modifier.size(22.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        stringResource(R.string.settings_player_cover_effects_title),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        stringResource(R.string.settings_player_cover_effects_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        modifier = Modifier.padding(top = 1.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Switch(
+                    checked = appearance.playerCoverEffects,
+                    onCheckedChange = { enabled ->
+                        AppearanceManager.update(context) { it.copy(playerCoverEffects = enabled) }
+                    }
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+            HuskSectionLabel(stringResource(R.string.settings_background_section))
+
+            val bgPresets = listOf(
+                BackgroundPreset.CLEAN to R.string.settings_bg_clean,
+                BackgroundPreset.TINT to R.string.settings_bg_tint,
+                BackgroundPreset.AMBIENT_BLUR to R.string.settings_bg_blur,
+                BackgroundPreset.CUSTOM to R.string.settings_bg_custom
+            )
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(bgPresets) { (preset, labelRes) ->
+                    HuskPill(
+                        selected = appearance.backgroundPreset == preset,
+                        label = stringResource(labelRes),
+                        onClick = {
+                            AppearanceManager.update(context) { it.copy(backgroundPreset = preset) }
+                        }
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = appearance.backgroundPreset == BackgroundPreset.CUSTOM) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        stringResource(R.string.settings_bg_source_label),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            CustomBgSource.COVER_TINT to R.string.settings_bg_source_tint,
+                            CustomBgSource.COVER_BLUR to R.string.settings_bg_source_blur,
+                            CustomBgSource.SOLID_COLOR to R.string.settings_bg_source_color
+                        ).forEach { (src, labelRes) ->
+                            HuskPill(
+                                selected = appearance.customSource == src,
+                                label = stringResource(labelRes),
+                                onClick = {
+                                    AppearanceManager.update(context) { it.copy(customSource = src) }
+                                }
+                            )
+                        }
+                    }
+
+                    if (appearance.customSource == CustomBgSource.SOLID_COLOR) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(vertical = 4.dp)
+                        ) {
+                            items(customBgSwatches) { argb ->
+                                val selected = appearance.customColorArgb == argb
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(argb))
+                                        .then(
+                                            if (selected) Modifier.border(
+                                                2.5.dp,
+                                                MaterialTheme.colorScheme.onBackground,
+                                                CircleShape
+                                            ) else Modifier
+                                        )
+                                        .clickable {
+                                            AppearanceManager.update(context) {
+                                                it.copy(customColorArgb = argb)
+                                            }
+                                        }
+                                )
+                            }
+                        }
+                    }
+
+                    Column {
+                        Text(
+                            stringResource(
+                                R.string.settings_bg_intensity,
+                                (appearance.customIntensity * 100).toInt()
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Slider(
+                            value = appearance.customIntensity,
+                            onValueChange = { v ->
+                                AppearanceManager.update(context) { it.copy(customIntensity = v) }
+                            },
+                            valueRange = 0.1f..1.0f
+                        )
+                    }
+
+                    Column {
+                        Text(
+                            stringResource(
+                                R.string.settings_bg_dim,
+                                (appearance.customDim * 100).toInt()
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Slider(
+                            value = appearance.customDim,
+                            onValueChange = { v ->
+                                AppearanceManager.update(context) { it.copy(customDim = v) }
+                            },
+                            valueRange = 0.0f..0.85f
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
             HuskSectionLabel(stringResource(R.string.settings_language_section))
 
             SettingsItem(
@@ -234,6 +442,159 @@ fun PersonalizationSettings(onBack: () -> Unit) {
 
             Spacer(Modifier.height(bottomPadding))
         }
+    }
+
+    if (showThemeDialog) {
+        val themeOptions = listOf(
+            AppThemeMode.SYSTEM to R.string.settings_theme_system,
+            AppThemeMode.DARK to R.string.settings_theme_dark,
+            AppThemeMode.AMOLED to R.string.settings_theme_amoled,
+            AppThemeMode.LIGHT to R.string.settings_theme_light
+        )
+        AlertDialog(
+            onDismissRequest = { showThemeDialog = false },
+            icon = {
+                Icon(
+                    Icons.Default.DarkMode,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = { Text(stringResource(R.string.settings_theme_title)) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    themeOptions.forEach { (mode, labelRes) ->
+                        val selected = appearance.themeMode == mode
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    showThemeDialog = false
+                                    AppearanceManager.update(context) { it.copy(themeMode = mode) }
+                                }
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                onClick = {
+                                    showThemeDialog = false
+                                    AppearanceManager.update(context) { it.copy(themeMode = mode) }
+                                }
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                stringResource(labelRes),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showThemeDialog = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            }
+        )
+    }
+
+    if (showAccentDialog) {
+        val monetSupported = AppearanceManager.isMonetSupported
+        val accentOptions = listOf(
+            Triple(
+                AccentMode.COVER,
+                stringResource(R.string.settings_accent_cover),
+                stringResource(R.string.settings_accent_cover_desc)
+            ),
+            Triple(
+                AccentMode.MONET,
+                stringResource(R.string.settings_accent_monet),
+                if (monetSupported) stringResource(R.string.settings_accent_monet_desc)
+                else stringResource(R.string.settings_accent_monet_unsupported)
+            ),
+            Triple(
+                AccentMode.DEFAULT,
+                stringResource(R.string.settings_accent_default),
+                stringResource(R.string.settings_accent_default_desc)
+            )
+        )
+        AlertDialog(
+            onDismissRequest = { showAccentDialog = false },
+            icon = {
+                Icon(
+                    Icons.Default.Palette,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = { Text(stringResource(R.string.settings_accent_title)) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    accentOptions.forEach { (mode, title, subtitle) ->
+                        val enabled = mode != AccentMode.MONET || monetSupported
+                        val selected = appearance.accentMode == mode
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = enabled) {
+                                    showAccentDialog = false
+                                    AppearanceManager.update(context) { it.copy(accentMode = mode) }
+                                }
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                enabled = enabled,
+                                onClick = {
+                                    showAccentDialog = false
+                                    AppearanceManager.update(context) { it.copy(accentMode = mode) }
+                                }
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    title,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = when {
+                                        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                        selected -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                                Text(
+                                    subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                        alpha = if (enabled) 1f else 0.45f
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showAccentDialog = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            }
+        )
     }
 
     if (showLanguageDialog) {
@@ -266,7 +627,10 @@ fun PersonalizationSettings(onBack: () -> Unit) {
             },
             title = { Text(stringResource(R.string.settings_language_dialog_title)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     options.forEach { (language, title, subtitle) ->
                         val selected = currentLanguage == language
                         Row(
@@ -466,11 +830,11 @@ fun PlayerAudioSettings(onBack: () -> Unit) {
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                    containerColor = Color.Transparent
                 )
             )
         },
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = Color.Transparent
     ) { padding ->
         Column(
             Modifier
@@ -701,11 +1065,11 @@ fun ContentSettings(onBack: () -> Unit) {
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                    containerColor = Color.Transparent
                 )
             )
         },
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = Color.Transparent
     ) { padding ->
         Column(
             Modifier
@@ -935,11 +1299,11 @@ fun AboutPage(onBack: () -> Unit) {
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                    containerColor = Color.Transparent
                 )
             )
         },
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = Color.Transparent
     ) { padding ->
         Column(
             Modifier
@@ -1383,7 +1747,7 @@ private fun AboutUpdateRow(
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowForwardIos,
                     null,
-                    Modifier.size(14.dp),
+                    Modifier.size(13.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                 )
             }
@@ -1804,11 +2168,11 @@ fun DebugSettings(onBack: () -> Unit) {
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                    containerColor = Color.Transparent
                 )
             )
         },
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = Color.Transparent
     ) { padding ->
         Column(
             Modifier

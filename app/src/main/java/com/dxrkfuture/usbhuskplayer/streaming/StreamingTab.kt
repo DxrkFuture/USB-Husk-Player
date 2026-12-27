@@ -180,7 +180,6 @@ fun StreamingTabContent(
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    HairlineDivider(startIndent = 82.dp, endIndent = 20.dp)
                 }
 
                 if (sources.isEmpty()) {
@@ -214,7 +213,7 @@ fun StreamingTabContent(
                         }
                     }
                 } else {
-                    itemsIndexed(sources, key = { _, s -> s.id }) { index, source ->
+                    itemsIndexed(sources, key = { _, s -> s.id }) { _, source ->
                         val type = StreamSourceType.fromDb(source.type)
                         val isRadio = type == StreamSourceType.RADIO
                         val isActive = isRadio && currentTrack?.path == source.url
@@ -246,9 +245,6 @@ fun StreamingTabContent(
                                 }
                             }
                         )
-                        if (index < sources.lastIndex) {
-                            HairlineDivider(startIndent = 82.dp, endIndent = 20.dp)
-                        }
                     }
                 }
             }
@@ -402,16 +398,6 @@ private fun SavedStreamSourceRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        if (type != StreamSourceType.RADIO) {
-            Spacer(Modifier.width(4.dp))
-            Icon(
-                Icons.Default.ChevronRight,
-                null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                modifier = Modifier.size(20.dp)
             )
         }
 

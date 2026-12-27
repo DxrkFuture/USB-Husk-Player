@@ -146,14 +146,14 @@ internal fun AudioSpecLine(
 
     val dynamicAccent = LocalDynamicAccent.current
     val containerColor = if (onAmbientDark) {
-        lerp(Color(0xFF16181E), dynamicAccent, 0.06f).copy(alpha = 0.78f)
+        lerp(Color(0xFF16181E), dynamicAccent, 0.08f).copy(alpha = 0.78f)
     } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
+        lerp(MaterialTheme.colorScheme.surfaceContainer, dynamicAccent, 0.10f)
     }
     val borderColor = if (onAmbientDark) {
         lerp(HuskSoftWhite, dynamicAccent, 0.35f).copy(alpha = 0.14f)
     } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+        dynamicAccent.copy(alpha = 0.18f)
     }
     val contentColor = if (onAmbientDark) {
         HuskSoftWhite.copy(alpha = 0.90f)
@@ -596,11 +596,13 @@ internal fun InfoSheetDialog(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val accentColor = LocalDynamicAccent.current
+    val sheetBg = lerp(MaterialTheme.colorScheme.surfaceContainerLow, accentColor, 0.08f)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = sheetBg,
         scrimColor = Color.Black.copy(alpha = 0.28f)
     ) {
         Column(
@@ -612,15 +614,23 @@ internal fun InfoSheetDialog(
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 12.dp),
+                    .padding(bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    icon,
-                    null,
-                    Modifier.size(20.dp),
-                    tint = accentColor
-                )
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(accentColor.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        icon,
+                        null,
+                        Modifier.size(18.dp),
+                        tint = accentColor
+                    )
+                }
                 Spacer(Modifier.width(10.dp))
                 Text(
                     title,
@@ -637,13 +647,12 @@ internal fun InfoSheetDialog(
                     )
                 }
             }
-            HairlineDivider()
             Column(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(max = 520.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
                 content = content
             )
         }
@@ -654,37 +663,32 @@ internal fun InfoSheetDialog(
 internal fun SpecRow(
     label: String,
     value: String,
-    showDivider: Boolean = true
+    @Suppress("UNUSED_PARAMETER") showDivider: Boolean = false
 ) {
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 9.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                modifier = Modifier.weight(0.36f)
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontFeatureSettings = "tnum"
-                ),
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.End,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(0.64f)
-            )
-        }
-        if (showDivider) {
-            HairlineDivider()
-        }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+            modifier = Modifier.weight(0.36f)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontFeatureSettings = "tnum"
+            ),
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.End,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(0.64f)
+        )
     }
 }

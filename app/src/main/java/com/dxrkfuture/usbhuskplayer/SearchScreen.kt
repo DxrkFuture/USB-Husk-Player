@@ -1,25 +1,40 @@
 package com.dxrkfuture.usbhuskplayer
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Search
@@ -33,6 +48,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -50,11 +66,11 @@ import com.dxrkfuture.usbhuskplayer.Utils.AudioFile
 import com.dxrkfuture.usbhuskplayer.Utils.ImageUtils
 import com.dxrkfuture.usbhuskplayer.Utils.PlayerController
 import com.dxrkfuture.usbhuskplayer.Utils.SearchHistoryEntity
-import com.dxrkfuture.usbhuskplayer.ui.components.HairlineDivider
-import com.dxrkfuture.usbhuskplayer.ui.components.HuskScreenHeader
+import com.dxrkfuture.usbhuskplayer.ui.components.pressScale
 import com.dxrkfuture.usbhuskplayer.ui.theme.HiResAmberDark
 import com.dxrkfuture.usbhuskplayer.ui.theme.HiResAmberLight
 import com.dxrkfuture.usbhuskplayer.ui.theme.LocalDynamicAccent
+import com.dxrkfuture.usbhuskplayer.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -72,9 +88,12 @@ fun SearchScreen(
     val currentTrack by PlayerController.currentTrack.collectAsState()
 
     var query by rememberSaveable { mutableStateOf("") }
+    var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
     var searchHistory by remember { mutableStateOf<List<SearchHistoryEntity>>(emptyList()) }
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
+    val historyListState = rememberLazyListState()
     val bottomPadding = LocalBottomContentPadding.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -82,6 +101,45 @@ fun SearchScreen(
     val isLandscape = LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp }
     val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val compactLandscapeIme = isLandscape && isImeVisible
+    val activeAccent = LocalDynamicAccent.current
+    val searchSurfaceColor = lerp(MaterialTheme.colorScheme.surfaceContainer, activeAccent, 0.08f)
+    val searchBorderColor = activeAccent.copy(alpha = 0.16f)
+
+    // Collapse search bar when user hides the keyboard
+    var wasImeVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(isImeVisible) {
+        if (wasImeVisible && !isImeVisible && isSearchExpanded) {
+            isSearchExpanded = false
+            focusManager.clearFocus()
+        }
+        wasImeVisible = isImeVisible
+    }
+
+    // Collapse search bar when user scrolls results or recent history
+    val isAnyScrolling by remember {
+        derivedStateOf {
+            listState.isScrollInProgress ||
+                gridState.isScrollInProgress ||
+                historyListState.isScrollInProgress
+        }
+    }
+    LaunchedEffect(isAnyScrolling) {
+        if (isAnyScrolling && isSearchExpanded) {
+            isSearchExpanded = false
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
+    }
+
+    BackHandler(enabled = isSearchExpanded || query.isNotEmpty()) {
+        if (isSearchExpanded) {
+            isSearchExpanded = false
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        } else {
+            query = ""
+        }
+    }
 
     LaunchedEffect(Unit) {
         searchHistory = withContext(Dispatchers.IO) {
@@ -119,68 +177,148 @@ fun SearchScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
     ) {
-        if (!compactLandscapeIme) {
-            HuskScreenHeader(title = stringResource(R.string.search_title))
-        }
-
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
                     horizontal = 20.dp,
-                    vertical = if (compactLandscapeIme) 4.dp else 6.dp
+                    vertical = if (compactLandscapeIme) 4.dp else 10.dp
+                )
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
                 ),
-            verticalAlignment = Alignment.CenterVertically
+            contentAlignment = Alignment.CenterStart
         ) {
-            TextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = {
-                    Text(
-                        stringResource(R.string.search_placeholder),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                    )
+            AnimatedContent(
+                targetState = isSearchExpanded,
+                transitionSpec = {
+                    (fadeIn(tween(180)) + expandHorizontally(
+                        animationSpec = tween(220),
+                        expandFrom = Alignment.Start
+                    )) togetherWith (fadeOut(tween(140)) + shrinkHorizontally(
+                        animationSpec = tween(180),
+                        shrinkTowards = Alignment.Start
+                    ))
                 },
-                leadingIcon = {
-                    Icon(
-                        Icons.Default.Search,
-                        null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                    )
-                },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Default.Clear, stringResource(R.string.common_clear))
+                label = "searchBarExpand"
+            ) { expanded ->
+                if (!expanded) {
+                    val triggerInteraction = remember { MutableInteractionSource() }
+                    Surface(
+                        onClick = { isSearchExpanded = true },
+                        interactionSource = triggerInteraction,
+                        shape = CircleShape,
+                        color = searchSurfaceColor,
+                        border = BorderStroke(0.5.dp, searchBorderColor),
+                        modifier = Modifier.pressScale(triggerInteraction, pressedScale = 0.96f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(
+                                start = 14.dp,
+                                end = if (query.isNotBlank()) 6.dp else 16.dp,
+                                top = 9.dp,
+                                bottom = 9.dp
+                            ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Search,
+                                contentDescription = stringResource(R.string.search_title),
+                                tint = activeAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = query.ifBlank { stringResource(R.string.search_title) },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (query.isNotBlank()) MaterialTheme.colorScheme.onSurface
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 200.dp)
+                            )
+                            if (query.isNotBlank()) {
+                                IconButton(
+                                    onClick = { query = "" },
+                                    modifier = Modifier.size(24.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        stringResource(R.string.common_clear),
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .focusRequester(focusRequester),
-                shape = RoundedCornerShape(14.dp),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = {
-                        focusManager.clearFocus()
-                        keyboardController?.hide()
-                    }
-                ),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    disabledIndicatorColor = Color.Transparent
-                )
-            )
+                } else {
+                    TextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = {
+                            Text(
+                                stringResource(R.string.search_placeholder),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.Search,
+                                null,
+                                tint = activeAccent
+                            )
+                        },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = {
+                                    query = ""
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
+                                    isSearchExpanded = false
+                                }
+                            ) {
+                                Icon(
+                                    if (query.isNotEmpty()) Icons.Default.Clear else Icons.Default.Close,
+                                    stringResource(
+                                        if (query.isNotEmpty()) R.string.common_clear
+                                        else R.string.common_close
+                                    )
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester),
+                        shape = RoundedCornerShape(18.dp),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                isSearchExpanded = false
+                            }
+                        ),
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = searchSurfaceColor,
+                            unfocusedContainerColor = searchSurfaceColor,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent
+                        )
+                    )
+                }
+            }
         }
 
-        LaunchedEffect(Unit) {
-            if (!isLandscape) {
+        LaunchedEffect(isSearchExpanded) {
+            if (isSearchExpanded) {
+                kotlinx.coroutines.delay(60L)
                 focusRequester.requestFocus()
             }
         }
@@ -202,7 +340,10 @@ fun SearchScreen(
                             ) {
                                 items(searchHistory, key = { it.query }) { entry ->
                                     AssistChip(
-                                        onClick = { query = entry.query },
+                                        onClick = {
+                                            query = entry.query
+                                            isSearchExpanded = true
+                                        },
                                         label = { Text(entry.query) },
                                         leadingIcon = {
                                             Icon(Icons.Default.History, null, Modifier.size(16.dp))
@@ -250,14 +391,18 @@ fun SearchScreen(
                         }
                     }
                     LazyColumn(
+                        state = historyListState,
                         contentPadding = PaddingValues(bottom = bottomPadding),
                         modifier = Modifier.weight(1f)
                     ) {
-                        itemsIndexed(searchHistory, key = { _, it -> it.query }) { index, entry ->
+                        itemsIndexed(searchHistory, key = { _, it -> it.query }) { _, entry ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { query = entry.query }
+                                    .clickable {
+                                        query = entry.query
+                                        isSearchExpanded = true
+                                    }
                                     .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -291,9 +436,6 @@ fun SearchScreen(
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                                     )
                                 }
-                            }
-                            if (index < searchHistory.lastIndex) {
-                                HairlineDivider(startIndent = 52.dp, endIndent = 20.dp)
                             }
                         }
                     }
@@ -353,6 +495,7 @@ fun SearchScreen(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
                 )
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Fixed(2),
                     contentPadding = PaddingValues(bottom = bottomPadding),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -379,16 +522,13 @@ fun SearchScreen(
                     state = listState,
                     contentPadding = PaddingValues(bottom = bottomPadding)
                 ) {
-                    itemsIndexed(results, key = { _, t -> t.path }) { index, track ->
+                    itemsIndexed(results, key = { _, t -> t.path }) { _, track ->
                         LotusTrackRow(
                             track = track,
                             isActive = currentTrack?.path == track.path,
                             deviceId = deviceId,
                             onClick = { selectTrackFromSearch(track) }
                         )
-                        if (index < results.lastIndex) {
-                            HairlineDivider(startIndent = 84.dp, endIndent = 20.dp)
-                        }
                     }
                 }
             }
@@ -420,7 +560,7 @@ private fun CompactSearchCard(
     val isTrueHiRes = remember(sampleRate, bitDepth, track.extension) {
         isHiResTrack(sampleRate, bitDepth, track.extension)
     }
-    val hiResColor = if (isSystemInDarkTheme()) HiResAmberDark else HiResAmberLight
+    val hiResColor = if (LocalIsDarkTheme.current) HiResAmberDark else HiResAmberLight
     val activeAccent = LocalDynamicAccent.current
 
     Row(

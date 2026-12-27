@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,8 +38,8 @@ import androidx.compose.ui.zIndex
 import com.dxrkfuture.usbhuskplayer.Utils.*
 import com.dxrkfuture.usbhuskplayer.ui.components.HairlineDivider
 import com.dxrkfuture.usbhuskplayer.ui.components.HuskPill
-import com.dxrkfuture.usbhuskplayer.ui.components.HuskScreenHeader
 import com.dxrkfuture.usbhuskplayer.ui.components.HuskSectionLabel
+import com.dxrkfuture.usbhuskplayer.ui.components.HuskTextTab
 import com.dxrkfuture.usbhuskplayer.ui.theme.LocalDynamicAccent
 import com.dxrkfuture.usbhuskplayer.ui.theme.SignalBitPerfectGreen
 import com.dxrkfuture.usbhuskplayer.ui.theme.SignalDspBlue
@@ -86,31 +87,33 @@ fun ProcessingScreen(
 
     val isBitPerfect = !chainState.masterEnabled || chainState.nodes.none { it.enabled }
     val dynamicAccent = LocalDynamicAccent.current
+    val routeTabsState = rememberLazyListState()
+
+    LaunchedEffect(selectedRoute) {
+        val idx = AudioRouteType.entries.indexOf(selectedRoute)
+        if (idx >= 0) routeTabsState.animateScrollToItem(idx)
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = maxOf(bottomPadding, 96.dp))
+            contentPadding = PaddingValues(top = 8.dp, bottom = maxOf(bottomPadding, 96.dp))
         ) {
-            item {
-                HuskScreenHeader(title = stringResource(R.string.processing_title))
-            }
-
             // ── 1. Профили устройств ─────────────────────────────────────────
             item {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    state = routeTabsState,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     items(AudioRouteType.entries) { route ->
                         val isSelected = route == selectedRoute
                         val isLive = route == activeRoute
-                        HuskPill(
+                        HuskTextTab(
                             selected = isSelected,
                             label = stringResource(route.labelRes),
                             onClick = {

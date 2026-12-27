@@ -770,4 +770,33 @@
     <string name="library_album_subtitle">%1$s · %2$d tracks</string>
     <string name="library_artist_subtitle">%1$d albums · %2$d tracks</string>
     <string name="player_open_artist">Open artist</string>
+
+    <!-- Personalization: Theme, Colors, Background -->
+    <string name="settings_appearance_section">Appearance</string>
+    <string name="settings_theme_title">Theme</string>
+    <string name="settings_theme_system">System</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_theme_amoled">AMOLED Black</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_accent_title">Color style</string>
+    <string name="settings_accent_cover">Cover art accent</string>
+    <string name="settings_accent_cover_desc">Adapt UI accents to the current album art</string>
+    <string name="settings_accent_monet">Monet UI (Material You)</string>
+    <string name="settings_accent_monet_desc">Use system wallpaper palette across the app</string>
+    <string name="settings_accent_monet_unsupported">Requires Android 12 or newer</string>
+    <string name="settings_accent_default">Default Husk</string>
+    <string name="settings_accent_default_desc">Clean neutral monochrome palette</string>
+    <string name="settings_background_section">Background</string>
+    <string name="settings_bg_clean">Clean</string>
+    <string name="settings_bg_tint">Cover gradient</string>
+    <string name="settings_bg_blur">Ambient blur</string>
+    <string name="settings_bg_custom">Custom</string>
+    <string name="settings_bg_source_label">Style source</string>
+    <string name="settings_bg_source_tint">Gradient</string>
+    <string name="settings_bg_source_blur">Cover blur</string>
+    <string name="settings_bg_source_color">Color</string>
+    <string name="settings_bg_intensity">Intensity: %1$d%%</string>
+    <string name="settings_bg_dim">Dimming: %1$d%%</string>
+    <string name="settings_player_cover_effects_title">Cover effects in player</string>
+    <string name="settings_player_cover_effects_desc">Blurred cover backdrop and dynamic palette on the full-screen player</string>
 </resources>

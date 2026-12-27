@@ -1,19 +1,20 @@
 package com.dxrkfuture.usbhuskplayer.ui.components
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -27,13 +28,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dxrkfuture.usbhuskplayer.ui.theme.AppearanceSettings
+import com.dxrkfuture.usbhuskplayer.ui.theme.BackgroundPreset
+import com.dxrkfuture.usbhuskplayer.ui.theme.CoverPalette
+import com.dxrkfuture.usbhuskplayer.ui.theme.CustomBgSource
+import com.dxrkfuture.usbhuskplayer.ui.theme.LocalIsDarkTheme
 
 /**
  * Ultra-thin 0.5dp hairline divider with 8% alpha for airy separation without heavy cards.
@@ -162,11 +174,7 @@ fun HuskPill(
                 onClick = onClick
             ),
         shape = CircleShape,
-        color = bgColor,
-        border = if (selected) null else BorderStroke(
-            0.5.dp,
-            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-        )
+        color = bgColor
     ) {
         CompositionLocalProvider(LocalContentColor provides contentColor) {
             Row(
@@ -260,6 +268,183 @@ fun PressableIconButton(
     ) {
         CompositionLocalProvider(LocalContentColor provides contentColor) {
             content()
+        }
+    }
+}
+
+/**
+ * Clean text-only tab with a subtle short accent bar when selected (no pill borders).
+ */
+@Composable
+fun HuskTextTab(
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    textSize: TextUnit = 14.5.sp,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null
+) {
+    val textColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.onBackground
+        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.60f),
+        animationSpec = tween(180),
+        label = "textTabColor"
+    )
+    val indicatorWidth by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = tween(200),
+        label = "textTabIndicator"
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Column(
+        modifier = modifier
+            .pressScale(interactionSource, pressedScale = 0.96f)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 6.dp, vertical = 3.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        CompositionLocalProvider(LocalContentColor provides textColor) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (leadingIcon != null) leadingIcon()
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall.copy(fontSize = textSize),
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = textColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (trailingIcon != null) trailingIcon()
+            }
+        }
+        Spacer(Modifier.height(3.dp))
+        Box(
+            modifier = Modifier
+                .width(18.dp)
+                .height(2.5.dp)
+                .graphicsLayer {
+                    scaleX = indicatorWidth
+                    alpha = indicatorWidth
+                }
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary)
+        )
+    }
+}
+
+/**
+ * Global adaptive background layer shared behind all main screens.
+ */
+@Composable
+fun AppBackdropLayer(
+    appearance: AppearanceSettings,
+    coverPalette: CoverPalette,
+    blurredCover: ImageBitmap?,
+    hasTrack: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val baseBg = MaterialTheme.colorScheme.background
+    val isDark = LocalIsDarkTheme.current
+
+    if (appearance.backgroundPreset == BackgroundPreset.CLEAN) return
+
+    val useTintOnly = appearance.backgroundPreset == BackgroundPreset.TINT ||
+        (appearance.backgroundPreset == BackgroundPreset.CUSTOM &&
+            appearance.customSource == CustomBgSource.COVER_TINT)
+    val useBlur = appearance.backgroundPreset == BackgroundPreset.AMBIENT_BLUR ||
+        (appearance.backgroundPreset == BackgroundPreset.CUSTOM &&
+            appearance.customSource == CustomBgSource.COVER_BLUR)
+    val useSolidCustom = appearance.backgroundPreset == BackgroundPreset.CUSTOM &&
+        appearance.customSource == CustomBgSource.SOLID_COLOR
+
+    Box(modifier = modifier) {
+        when {
+            useBlur && hasTrack && blurredCover != null -> {
+                val blurAlpha = if (appearance.backgroundPreset == BackgroundPreset.CUSTOM) {
+                    appearance.customIntensity
+                } else {
+                    if (isDark) 0.28f else 0.15f
+                }
+                val dimAlpha = if (appearance.backgroundPreset == BackgroundPreset.CUSTOM) {
+                    appearance.customDim
+                } else {
+                    if (isDark) 0.68f else 0.82f
+                }
+                Crossfade(
+                    targetState = blurredCover,
+                    animationSpec = tween(360),
+                    label = "globalBlurBackdrop",
+                    modifier = Modifier.fillMaxSize()
+                ) { img ->
+                    Image(
+                        bitmap = img,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = blurAlpha },
+                        contentScale = ContentScale.Crop,
+                        filterQuality = FilterQuality.Low
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to baseBg.copy(alpha = (dimAlpha * 0.85f).coerceIn(0f, 0.96f)),
+                                    0.45f to baseBg.copy(alpha = dimAlpha),
+                                    1.0f to baseBg.copy(alpha = (dimAlpha + 0.22f).coerceIn(0f, 0.98f))
+                                )
+                            )
+                        )
+                )
+            }
+
+            useSolidCustom -> {
+                val chosen = Color(appearance.customColorArgb)
+                val top = lerp(baseBg, chosen, appearance.customIntensity * (if (isDark) 0.75f else 0.45f))
+                val mid = lerp(baseBg, chosen, appearance.customIntensity * (if (isDark) 0.40f else 0.22f))
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(listOf(top, mid, baseBg)))
+                        .background(baseBg.copy(alpha = appearance.customDim))
+                )
+            }
+
+            useTintOnly || useBlur -> {
+                val intensity = if (appearance.backgroundPreset == BackgroundPreset.CUSTOM) {
+                    appearance.customIntensity
+                } else {
+                    if (isDark) 0.44f else 0.18f
+                }
+                val dim = if (appearance.backgroundPreset == BackgroundPreset.CUSTOM) {
+                    appearance.customDim
+                } else {
+                    0f
+                }
+                val topTarget = if (isDark) coverPalette.primaryBg else coverPalette.accent
+                val midTarget = if (isDark) coverPalette.secondaryBg else coverPalette.primaryBg
+                val top = if (hasTrack) lerp(baseBg, topTarget, intensity) else baseBg
+                val mid = if (hasTrack) lerp(baseBg, midTarget, intensity * 0.65f) else baseBg
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(listOf(top, mid, baseBg)))
+                        .then(if (dim > 0f) Modifier.background(baseBg.copy(alpha = dim)) else Modifier)
+                )
+            }
         }
     }
 }

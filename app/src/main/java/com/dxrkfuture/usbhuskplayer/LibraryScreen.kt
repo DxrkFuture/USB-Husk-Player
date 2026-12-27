@@ -4,18 +4,21 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -43,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -70,10 +74,11 @@ import com.dxrkfuture.usbhuskplayer.streaming.StreamingTabContent
 import com.dxrkfuture.usbhuskplayer.streaming.isNetworkStreamUrl
 import com.dxrkfuture.usbhuskplayer.ui.components.HairlineDivider
 import com.dxrkfuture.usbhuskplayer.ui.components.HuskPill
-import com.dxrkfuture.usbhuskplayer.ui.components.HuskScreenHeader
+import com.dxrkfuture.usbhuskplayer.ui.components.HuskTextTab
 import com.dxrkfuture.usbhuskplayer.ui.theme.HiResAmberDark
 import com.dxrkfuture.usbhuskplayer.ui.theme.HiResAmberLight
 import com.dxrkfuture.usbhuskplayer.ui.theme.LocalDynamicAccent
+import com.dxrkfuture.usbhuskplayer.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -142,29 +147,45 @@ fun LibraryScreen(
 ) {
     val scope = rememberCoroutineScope()
     val pagerState = rememberPagerState(initialPage = 0) { libraryCategories.size }
+    val tabsListState = rememberLazyListState()
+
+    LaunchedEffect(pagerState.currentPage) {
+        val idx = pagerState.currentPage
+        val info = tabsListState.layoutInfo
+        val itemInfo = info.visibleItemsInfo.firstOrNull { it.index == idx }
+        if (itemInfo != null) {
+            val viewportWidth = info.viewportEndOffset - info.viewportStartOffset
+            val itemCenter = itemInfo.offset + itemInfo.size / 2
+            val targetDelta = itemCenter - viewportWidth / 2
+            if (kotlin.math.abs(targetDelta) > 8) {
+                tabsListState.animateScrollBy(targetDelta.toFloat())
+            }
+        } else {
+            tabsListState.animateScrollToItem(idx)
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
     ) {
-        HuskScreenHeader(title = stringResource(R.string.library_title))
+        Spacer(Modifier.height(8.dp))
 
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            state = tabsListState,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             itemsIndexed(libraryCategories) { index, titleRes ->
-                HuskPill(
+                HuskTextTab(
                     selected = pagerState.currentPage == index,
                     label = stringResource(titleRes),
+                    textSize = 15.5.sp,
                     onClick = { scope.launch { pagerState.animateScrollToPage(index) } }
                 )
             }
         }
-
-        Spacer(Modifier.height(6.dp))
 
         HorizontalPager(
             state = pagerState,
@@ -286,7 +307,7 @@ private fun TracksTabContent(
     Column(Modifier.fillMaxSize()) {
         if (allTracks.isNotEmpty()) {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 0.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -465,16 +486,13 @@ private fun TracksTabContent(
                         ),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        itemsIndexed(displayedTracks, key = { _, t -> t.path }) { index, track ->
+                        itemsIndexed(displayedTracks, key = { _, t -> t.path }) { _, track ->
                             LotusTrackRow(
                                 track = track,
                                 isActive = currentTrack?.path == track.path,
                                 deviceId = deviceId,
                                 onClick = { onPlayFromQueue(track, displayedTracks) }
                             )
-                            if (index < displayedTracks.lastIndex) {
-                                HairlineDivider(startIndent = 84.dp, endIndent = 20.dp)
-                            }
                         }
                     }
 
@@ -507,14 +525,16 @@ private fun TracksTabContent(
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(end = 16.dp, bottom = bottomPadding + 12.dp)
+                            .padding(end = 26.dp, bottom = bottomPadding + 12.dp)
                     ) {
                         AnimatedVisibility(
                             visible = currentIndex >= 0 && !isCurrentVisible,
                             enter = fadeIn() + scaleIn(),
                             exit = fadeOut() + scaleOut()
                         ) {
-                            SmallFloatingActionButton(
+                            val activeAccent = LocalDynamicAccent.current
+                            val fabBg = lerp(MaterialTheme.colorScheme.surfaceContainerHigh, activeAccent, 0.22f)
+                            Surface(
                                 onClick = {
                                     if (currentIndex >= 0) {
                                         scope.launch {
@@ -522,13 +542,21 @@ private fun TracksTabContent(
                                         }
                                     }
                                 },
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.onSurface
+                                shape = CircleShape,
+                                color = fabBg,
+                                contentColor = activeAccent,
+                                border = BorderStroke(0.5.dp, activeAccent.copy(alpha = 0.28f)),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier.size(44.dp)
                             ) {
-                                Icon(
-                                    Icons.Default.MyLocation,
-                                    contentDescription = stringResource(R.string.library_scroll_to_current)
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Default.MyLocation,
+                                        contentDescription = stringResource(R.string.library_scroll_to_current),
+                                        modifier = Modifier.size(20.dp),
+                                        tint = activeAccent
+                                    )
+                                }
                             }
                         }
                     }
@@ -632,16 +660,13 @@ private fun FavoritesTabContent(
             bottomPadding = bottomPadding,
             labelProvider = { idx -> firstLetterBubble(favoriteTracks.getOrNull(idx)?.name) }
         ) {
-            itemsIndexed(favoriteTracks, key = { _, t -> t.path }) { index, track ->
+            itemsIndexed(favoriteTracks, key = { _, t -> t.path }) { _, track ->
                 LotusTrackRow(
                     track = track,
                     isActive = currentTrack?.path == track.path,
                     deviceId = deviceId,
                     onClick = { onPlayFromQueue(track, favoriteTracks) }
                 )
-                if (index < favoriteTracks.lastIndex) {
-                    HairlineDivider(startIndent = 84.dp, endIndent = 20.dp)
-                }
             }
         }
     }
@@ -742,7 +767,7 @@ private fun PlaylistsTabContent(
                     bottomPadding = bottomPadding,
                     labelProvider = { idx -> firstLetterBubble(playlistTracks.getOrNull(idx)?.name) }
                 ) {
-                    itemsIndexed(playlistTracks, key = { _, t -> t.path }) { index, track ->
+                    itemsIndexed(playlistTracks, key = { _, t -> t.path }) { _, track ->
                         LotusTrackRow(
                             track = track,
                             isActive = currentTrack?.path == track.path,
@@ -755,9 +780,6 @@ private fun PlaylistsTabContent(
                             },
                             onClick = { onPlayFromQueue(track, playlistTracks) }
                         )
-                        if (index < playlistTracks.lastIndex) {
-                            HairlineDivider(startIndent = 84.dp, endIndent = 20.dp)
-                        }
                     }
                 }
             }
@@ -801,9 +823,6 @@ private fun PlaylistsTabContent(
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-                if (playlists.isNotEmpty()) {
-                    HairlineDivider(startIndent = 82.dp, endIndent = 20.dp)
-                }
             }
 
             if (playlists.isEmpty()) {
@@ -831,7 +850,7 @@ private fun PlaylistsTabContent(
                     }
                 }
             } else {
-                itemsIndexed(playlists, key = { _, pl -> pl.id }) { index, pl ->
+                itemsIndexed(playlists, key = { _, pl -> pl.id }) { _, pl ->
                     var plMenu by remember { mutableStateOf(false) }
                     Row(
                         modifier = Modifier
@@ -914,9 +933,6 @@ private fun PlaylistsTabContent(
                                 )
                             }
                         }
-                    }
-                    if (index < playlists.lastIndex) {
-                        HairlineDivider(startIndent = 82.dp, endIndent = 20.dp)
                     }
                 }
             }
@@ -1040,16 +1056,13 @@ private fun FoldersTabContent(
                 bottomPadding = bottomPadding,
                 labelProvider = { idx -> firstLetterBubble(activeFolder.tracks.getOrNull(idx)?.name) }
             ) {
-                itemsIndexed(activeFolder.tracks, key = { _, t -> t.path }) { index, track ->
+                itemsIndexed(activeFolder.tracks, key = { _, t -> t.path }) { _, track ->
                     LotusTrackRow(
                         track = track,
                         isActive = currentTrack?.path == track.path,
                         deviceId = deviceId,
                         onClick = { onPlayFromQueue(track, activeFolder.tracks) }
                     )
-                    if (index < activeFolder.tracks.lastIndex) {
-                        HairlineDivider(startIndent = 84.dp, endIndent = 20.dp)
-                    }
                 }
             }
         }
@@ -1083,7 +1096,7 @@ private fun FoldersTabContent(
             bottomPadding = bottomPadding,
             labelProvider = { idx -> firstLetterBubble(folders.getOrNull(idx)?.name) }
         ) {
-            itemsIndexed(folders, key = { _, f -> f.path }) { index, folder ->
+            itemsIndexed(folders, key = { _, f -> f.path }) { _, folder ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1121,16 +1134,6 @@ private fun FoldersTabContent(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Icon(
-                        Icons.Default.ChevronRight,
-                        null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                if (index < folders.lastIndex) {
-                    HairlineDivider(startIndent = 82.dp, endIndent = 20.dp)
                 }
             }
         }
@@ -1213,13 +1216,6 @@ internal fun AlbumRowItem(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(Modifier.width(8.dp))
-        Icon(
-            Icons.Default.ChevronRight,
-            null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-            modifier = Modifier.size(20.dp)
-        )
     }
 }
 
@@ -1290,16 +1286,13 @@ internal fun AlbumTracksView(
                     ?: firstLetterBubble(tr?.name)
             }
         ) {
-            itemsIndexed(album.tracks, key = { _, t -> t.path }) { index, track ->
+            itemsIndexed(album.tracks, key = { _, t -> t.path }) { _, track ->
                 LotusTrackRow(
                     track = track,
                     isActive = currentTrackPath == track.path,
                     deviceId = deviceId,
                     onClick = { onPlayFromQueue(track, album.tracks) }
                 )
-                if (index < album.tracks.lastIndex) {
-                    HairlineDivider(startIndent = 84.dp, endIndent = 20.dp)
-                }
             }
         }
     }
@@ -1417,26 +1410,20 @@ internal fun ArtistDetailContent(
             }
         ) {
             if (showAlbums) {
-                itemsIndexed(artist.albums, key = { _, a -> a.key }) { index, album ->
+                itemsIndexed(artist.albums, key = { _, a -> a.key }) { _, album ->
                     AlbumRowItem(
                         album = album,
                         onClick = { openedAlbumKey = album.key }
                     )
-                    if (index < artist.albums.lastIndex) {
-                        HairlineDivider(startIndent = 82.dp, endIndent = 20.dp)
-                    }
                 }
             } else {
-                itemsIndexed(artist.tracks, key = { _, t -> t.path }) { index, track ->
+                itemsIndexed(artist.tracks, key = { _, t -> t.path }) { _, track ->
                     LotusTrackRow(
                         track = track,
                         isActive = currentTrackPath == track.path,
                         deviceId = deviceId,
                         onClick = { onPlayFromQueue(track, artist.tracks) }
                     )
-                    if (index < artist.tracks.lastIndex) {
-                        HairlineDivider(startIndent = 84.dp, endIndent = 20.dp)
-                    }
                 }
             }
         }
@@ -1503,14 +1490,11 @@ private fun AlbumsTabContent(
             bottomPadding = bottomPadding,
             labelProvider = { idx -> firstLetterBubble(albums.getOrNull(idx)?.title) }
         ) {
-            itemsIndexed(albums, key = { _, a -> a.key }) { index, album ->
+            itemsIndexed(albums, key = { _, a -> a.key }) { _, album ->
                 AlbumRowItem(
                     album = album,
                     onClick = { openedAlbumKey = album.key }
                 )
-                if (index < albums.lastIndex) {
-                    HairlineDivider(startIndent = 82.dp, endIndent = 20.dp)
-                }
             }
         }
     }
@@ -1577,7 +1561,7 @@ private fun ArtistsTabContent(
             bottomPadding = bottomPadding,
             labelProvider = { idx -> firstLetterBubble(artists.getOrNull(idx)?.name) }
         ) {
-            itemsIndexed(artists, key = { _, art -> art.name.lowercase() }) { index, artist ->
+            itemsIndexed(artists, key = { _, art -> art.name.lowercase() }) { _, artist ->
                 val artCover = artist.albums.firstOrNull { !it.coverPath.isNullOrBlank() }
                     ?: artist.albums.firstOrNull()
                 Row(
@@ -1612,16 +1596,6 @@ private fun ArtistsTabContent(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Icon(
-                        Icons.Default.ChevronRight,
-                        null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                if (index < artists.lastIndex) {
-                    HairlineDivider(startIndent = 82.dp, endIndent = 20.dp)
                 }
             }
         }
@@ -1854,8 +1828,8 @@ private fun LibraryFastScroller(
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var activeIndex by remember { mutableIntStateOf(0) }
 
-    val thumbHeightDp = 40.dp
-    val bubbleSizeDp = 46.dp
+    val thumbHeightDp = 38.dp
+    val bubbleSizeDp = 42.dp
     val bubbleGapDp = 8.dp
     val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
     val bubbleSizePx = with(density) { bubbleSizeDp.roundToPx() }
@@ -1898,9 +1872,19 @@ private fun LibraryFastScroller(
         }
     }
 
+    val thumbWidth by animateDpAsState(
+        targetValue = if (isDragging) 5.dp else 3.dp,
+        animationSpec = tween(140),
+        label = "fastScrollThumbWidth"
+    )
+    val activeAccent = LocalDynamicAccent.current
+    val bubbleShape = remember {
+        RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp)
+    }
+
     Box(
         modifier = modifier
-            .width(28.dp)
+            .width(24.dp)
             .onSizeChanged { trackHeightPx = it.height }
             .pointerInput(itemCount) {
                 detectTapGestures { offset ->
@@ -1925,32 +1909,33 @@ private fun LibraryFastScroller(
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .offset { IntOffset(x = with(density) { (-3).dp.roundToPx() }, y = thumbOffsetPx) }
-                .width(4.dp)
+                .offset { IntOffset(x = with(density) { (-2).dp.roundToPx() }, y = thumbOffsetPx) }
+                .width(thumbWidth)
                 .height(thumbHeightDp)
-                .clip(RoundedCornerShape(50))
+                .clip(CircleShape)
                 .background(
-                    if (isDragging) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
+                    if (isDragging) activeAccent
+                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
                 )
         )
 
         AnimatedVisibility(
             visible = isDragging && bubbleLabel.isNotEmpty(),
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.85f),
+            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f),
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .offset {
                     IntOffset(
-                        x = with(density) { (-6).dp.roundToPx() },
+                        x = with(density) { (-28).dp.roundToPx() },
                         y = bubbleOffsetY
                     )
                 }
         ) {
             Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                shape = bubbleShape,
+                color = lerp(MaterialTheme.colorScheme.surfaceContainerHigh, activeAccent, 0.24f),
+                border = BorderStroke(0.5.dp, activeAccent.copy(alpha = 0.30f)),
                 shadowElevation = 4.dp,
                 modifier = Modifier.size(bubbleSizeDp)
             ) {
@@ -1959,7 +1944,7 @@ private fun LibraryFastScroller(
                         bubbleLabel,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = activeAccent
                     )
                 }
             }
@@ -2040,7 +2025,7 @@ fun LotusTrackRow(
         isHiResTrack(sampleRate, bitDepth, track.extension)
     }
 
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
     val hiResColor = if (isDark) HiResAmberDark else HiResAmberLight
     val activeAccent = LocalDynamicAccent.current
 
@@ -2474,7 +2459,7 @@ fun DeleteTrackDialog(
 fun QualityChip(sampleRate: Int, bitDepth: Int) {
     val label = formatTrackQualityMicroText(sampleRate, bitDepth, "") ?: return
     val isTrueHiRes = isHiResTrack(sampleRate, bitDepth)
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
     val hiResColor = if (isDark) HiResAmberDark else HiResAmberLight
     Text(
         text = label,
