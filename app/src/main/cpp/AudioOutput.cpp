@@ -701,7 +701,7 @@ ssize_t AudioOutput::writeAAudio(const uint8_t* data, size_t size) {
                         : 0;
         written += pushed;
         if (written < size) {
-            struct timespec ts = {0, 1000000L};
+            struct timespec ts = {0, 8000000L};
             nanosleep(&ts, nullptr);
         }
     }
@@ -753,6 +753,9 @@ aaudio_data_callback_result_t AudioOutput::aaudioDataCallback(
 
     if (self->aaudioRingBuf_) {
         got = self->aaudioRingBuf_->read(out, totalBytes);
+    }
+    if (got < totalBytes) {
+        std::memset(out + got, 0, totalBytes - got);
     }
     const int framesGot = (got > 0) ? (int)(got / frameBytes) : 0;
 

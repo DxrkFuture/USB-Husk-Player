@@ -75,6 +75,10 @@
                 android:resource="@xml/device_filter" />
 
         </activity>
+        <activity
+            android:name=".YearReviewActivity"
+            android:exported="false"
+            android:theme="@style/Theme.USBHuskPlayer" />
         <service
             android:name=".AudioPlaybackService"
             android:exported="false"

@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <mutex>
 #include <condition_variable>
+#include <chrono>
 #include <functional>
 
 #include "libusb.h"
@@ -41,9 +42,8 @@
 #define UAC2_CS_CUR             0x01
 #define UAC2_CS_RANGE           0x02
 
-// 12 трансферов по 8 пакетов = 96 микрофреймов (~12 мс в очереди ядра на High-Speed)
-#define NUM_USB_TRANSFERS      12
-#define ISO_PACKETS_PER_URB    8
+// Целевое время одного URB (~4 мс на High-Speed = 32 пакета):
+// в 4 раза меньше xHCI IRQ и пробуждений UsbIsoEvent (~250/с вместо ~1000/с).
 #define MAX_ISO_PACKET_SZ      1024
 #define DEFAULT_RING_BUFFER_MS 1000
 
@@ -240,6 +240,7 @@ public:
         seek_interrupt_.store(true, std::memory_order_release);
         flush_pending_.store(true,  std::memory_order_release);
         arm_prebuffer(20);
+        write_cv_.notify_all();
     }
 
     void arm_settle(int ms);
@@ -273,6 +274,8 @@ private:
     std::atomic<bool>   stop_requested_{false};
     std::atomic<double> actual_samples_per_uframe_{6.0};
     double              uframes_per_sec_ = 8000.0;
+    int                 active_num_transfers_ = 8;
+    int                 active_packets_per_urb_ = 32;
 
     std::vector<libusb_transfer*>     transfers_;
     std::vector<uint8_t*>             dma_buffers_;
@@ -348,4 +351,6 @@ private:
     static void transfer_callback(libusb_transfer* transfer);
     static void feedback_callback(libusb_transfer* transfer);
     std::mutex stop_mutex_;
+    std::mutex write_mutex_;
+    std::condition_variable write_cv_;
 };

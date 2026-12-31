@@ -68,8 +68,11 @@ import com.dxrkfuture.usbhuskplayer.Utils.ArtistGroup
 import com.dxrkfuture.usbhuskplayer.Utils.GlobalUtils
 import com.dxrkfuture.usbhuskplayer.Utils.ImageUtils
 import com.dxrkfuture.usbhuskplayer.Utils.LibraryGroupingUtils
+import com.dxrkfuture.usbhuskplayer.Utils.ListeningStatsManager
 import com.dxrkfuture.usbhuskplayer.Utils.PlayerController
 import com.dxrkfuture.usbhuskplayer.Utils.PlaylistSummary
+import com.dxrkfuture.usbhuskplayer.Utils.RecommendationEngine
+import com.dxrkfuture.usbhuskplayer.Utils.YearReviewWindow
 import com.dxrkfuture.usbhuskplayer.streaming.StreamingTabContent
 import com.dxrkfuture.usbhuskplayer.streaming.isNetworkStreamUrl
 import com.dxrkfuture.usbhuskplayer.ui.components.HairlineDivider
@@ -232,9 +235,22 @@ private fun TracksTabContent(
     deviceId: String,
     onPlayFromQueue: (AudioFile, List<AudioFile>) -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val allTracks by PlayerController.libraryTracks.collectAsState()
     val currentTrack by PlayerController.currentTrack.collectAsState()
+    val statsRevision by ListeningStatsManager.statsRevision.collectAsState()
+    val unknownArtist = stringResource(R.string.common_unknown_artist)
+    val unknownTrack = stringResource(R.string.common_unknown)
+    var seasonalBanner by remember { mutableStateOf<YearReviewWindow?>(null) }
+
+    LaunchedEffect(statsRevision, unknownArtist, unknownTrack) {
+        seasonalBanner = ListeningStatsManager.shouldShowSeasonalBanner(
+            context = context,
+            unknownArtist = unknownArtist,
+            unknownTrack = unknownTrack
+        )
+    }
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = LibraryScrollMemory.tracksIndex,
         initialFirstVisibleItemScrollOffset = LibraryScrollMemory.tracksOffset
@@ -486,6 +502,74 @@ private fun TracksTabContent(
                         ),
                         modifier = Modifier.fillMaxSize()
                     ) {
+                        seasonalBanner?.let { banner ->
+                            item(key = "seasonal_year_review_${banner.reviewYear}") {
+                                val accent = LocalDynamicAccent.current
+                                Surface(
+                                    onClick = {
+                                        context.startActivity(
+                                            YearReviewActivity.createIntent(context, banner.reviewYear)
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = lerp(MaterialTheme.colorScheme.surfaceContainer, accent, 0.14f),
+                                    border = BorderStroke(0.5.dp, accent.copy(alpha = 0.28f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 20.dp, vertical = 6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(accent.copy(alpha = 0.18f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Default.AutoAwesome,
+                                                contentDescription = null,
+                                                tint = accent,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                text = stringResource(R.string.year_review_banner_title, banner.reviewYear),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.year_review_banner_subtitle),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                ListeningStatsManager.dismissSeasonalBanner(context, banner.reviewYear)
+                                                seasonalBanner = null
+                                            },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Close,
+                                                contentDescription = stringResource(R.string.common_close),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         itemsIndexed(displayedTracks, key = { _, t -> t.path }) { _, track ->
                             LotusTrackRow(
                                 track = track,
@@ -2199,39 +2283,68 @@ fun LotusTrackRow(
                                 ).show()
                             }
                         )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    stringResource(
-                                        if (isFavorite) R.string.library_menu_remove_favorite
-                                        else R.string.library_menu_add_favorite
-                                    )
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                    null,
-                                    tint = if (isFavorite) MaterialTheme.colorScheme.error
-                                    else LocalContentColor.current
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                scope.launch {
-                                    val added = PlayerController.toggleFavorite(track.path, context)
-                                    Toast.makeText(
-                                        context,
-                                        AppLanguageManager.getString(
+                        if (!com.dxrkfuture.usbhuskplayer.Utils.RadioHistoryManager.isLiveRadioTrack(track)) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.rec_play_similar)) },
+                                leadingIcon = { Icon(Icons.Default.AutoAwesome, null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    scope.launch {
+                                        val devId = deviceId.ifBlank { GlobalUtils.getCurrentDeviceId() ?: "" }
+                                        val allTracks = PlayerController.libraryTracks.value
+                                        val queue = RecommendationEngine.buildSimilarQueueForTrack(
+                                            context = context,
+                                            seedTrack = track,
+                                            tracks = allTracks,
+                                            favoritePaths = favPaths
+                                        )
+                                        PlayerController.playFromList(track, queue, devId, context)
+                                        Toast.makeText(
                                             context,
-                                            if (added) R.string.library_toast_added_favorite
-                                            else R.string.library_toast_removed_favorite
-                                        ),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                            AppLanguageManager.getString(
+                                                context,
+                                                R.string.rec_similar_started_toast,
+                                                queue.size
+                                            ),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                 }
-                            }
-                        )
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        stringResource(
+                                            if (isFavorite) R.string.library_menu_remove_favorite
+                                            else R.string.library_menu_add_favorite
+                                        )
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                        null,
+                                        tint = if (isFavorite) MaterialTheme.colorScheme.error
+                                        else LocalContentColor.current
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    scope.launch {
+                                        val added = PlayerController.toggleFavorite(track.path, context)
+                                        Toast.makeText(
+                                            context,
+                                            AppLanguageManager.getString(
+                                                context,
+                                                if (added) R.string.library_toast_added_favorite
+                                                else R.string.library_toast_removed_favorite
+                                            ),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.library_add_to_playlist_title)) },
                             leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) },

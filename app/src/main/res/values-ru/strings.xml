@@ -4,6 +4,7 @@
     <string name="app_name">Husk Player</string>
     <string name="nav_library">Библиотека</string>
     <string name="nav_search">Поиск</string>
+    <string name="nav_recommendations">Для вас</string>
     <string name="nav_processing">Обработка</string>
     <string name="nav_settings">Настройки</string>
     <string name="usb_dac_disconnected_paused">USB ЦАП отключён — пауза</string>
@@ -803,4 +804,61 @@
     <string name="settings_bg_dim">Затемнение: %1$d%%</string>
     <string name="settings_player_cover_effects_title">Эффекты обложки в плеере</string>
     <string name="settings_player_cover_effects_desc">Размытая обложка и адаптивные цвета на экране плеера</string>
+
+    <!-- Year in Review -->
+    <string name="year_review_title">Итоги %1$d года</string>
+    <string name="year_review_banner_title">Итоги %1$d года готовы</string>
+    <string name="year_review_banner_subtitle">Любимые треки и исполнители за каждый месяц</string>
+    <string name="year_review_dev_notice">Режим разработчика: пока недостаточно прослушиваний для авто-показа баннера (нужно ≥10 треков или ≥30 мин).</string>
+    <string name="year_review_stat_time">Время прослушивания</string>
+    <string name="year_review_stat_plays">Прослушиваний</string>
+    <string name="year_review_stat_unique_tracks">Разных треков</string>
+    <string name="year_review_stat_unique_artists">Исполнителей</string>
+    <string name="year_review_top_track_year">Любимый трек года</string>
+    <string name="year_review_top_artists_year">Любимые исполнители года</string>
+    <string name="year_review_monthly_breakdown">По месяцам</string>
+    <string name="year_review_month_fav_track">Любимый трек</string>
+    <string name="year_review_month_fav_artists">Любимые исполнители</string>
+    <string name="year_review_month_empty">В этом месяце не было прослушиваний</string>
+    <string name="year_review_plays_count">%1$d просл.</string>
+    <string name="year_review_duration_hm">%1$d ч %2$d мин</string>
+    <string name="year_review_duration_m">%1$d мин</string>
+    <string name="debug_year_review_title">Открыть «Итоги года»</string>
+    <string name="debug_year_review_subtitle">Активити разработчика с любимыми треками и авторами по месяцам</string>
+
+    <!-- Recommendations -->
+    <string name="rec_empty_title">Пока нет треков</string>
+    <string name="rec_empty_subtitle">Просканируйте медиатеку для подборок</string>
+    <string name="rec_no_mixes_yet">Послушайте пару треков или запустите анализ структуры для подборок</string>
+    <string name="rec_pending_analysis">%1$d треков без анализа структуры</string>
+    <string name="rec_analyzing">Анализ структуры треков…</string>
+    <string name="rec_analyzing_progress">Анализ структуры: %1$d / %2$d</string>
+    <string name="rec_analyze_action">Анализ</string>
+    <string name="rec_mix_recently_played">Недавно прослушанные</string>
+    <string name="rec_mix_most_played">Часто слушаете</string>
+    <string name="rec_mix_similar_now">Похожее сейчас</string>
+    <string name="rec_mix_energetic">Энергичное</string>
+    <string name="rec_mix_phonk">Фонк и бас</string>
+    <string name="rec_mix_chill">Спокойное</string>
+    <string name="rec_mix_night">Ночной вайб</string>
+    <string name="rec_mix_hires">Hi-Res и динамика</string>
+    <string name="rec_mix_rediscover">Давно не играло</string>
+    <string name="rec_mix_genre_fallback">По жанру</string>
+    <string name="rec_play_similar">Похожие треки</string>
+    <string name="rec_similar_started_toast">Поток похожих (%1$d треков)</string>
+    <string name="radio_history_title">История радио</string>
+    <string name="radio_history_subtitle">Треков: %1$d • Понравилось: %2$d</string>
+    <string name="radio_history_tab_all">Все</string>
+    <string name="radio_history_tab_saved">Понравившиеся</string>
+    <string name="radio_history_clear_unsaved">Очистить</string>
+    <string name="radio_history_cleared_toast">История очищена (понравившиеся сохранены)</string>
+    <string name="radio_history_empty_all">Треки с радио появятся здесь во время прослушивания</string>
+    <string name="radio_history_empty_saved">Нажмите на сердечко у трека на радио, чтобы сохранить его</string>
+    <string name="radio_history_copy_action">Копировать трек</string>
+    <string name="radio_history_copied_toast">Скопировано: %1$s</string>
+    <string name="radio_history_saved_toast">Сохранено в понравившиеся треки радио</string>
+    <string name="radio_history_unsaved_toast">Удалено из понравившихся треков радио</string>
+    <string name="auto_queue_similar_label">Автоподбор похожих</string>
+    <string name="year_review_radio_downloaded_title">Найдено на радио и скачано</string>
+    <string name="year_review_radio_downloaded_subtitle">Понравилось на радио: %1$d • В медиатеке: %2$d</string>
 </resources>

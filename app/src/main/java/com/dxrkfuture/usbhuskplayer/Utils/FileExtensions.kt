@@ -13,3 +13,15 @@ fun File.nameWithoutExtension(): String {
 fun sanitizeFilePath(path: String): String {
     return path.replace("//", "/")
 }
+
+internal fun shouldKeepTrackOnCleanup(
+    path: String,
+    validPaths: Set<String>,
+    unmountedRoots: List<String>
+): Boolean {
+    if (path in validPaths) return true
+    return unmountedRoots.any { root ->
+        val prefix = root.trimEnd('/') + "/"
+        path.startsWith(prefix) || path == root
+    }
+}

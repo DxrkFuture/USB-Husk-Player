@@ -42,7 +42,13 @@ data class AudioMetadataEntity(
     val coverHeight: Int = 0,
     val replayGainDb: Float? = null,
     val replayGainPeak: Float? = null,
-    val integratedLufs: Float? = null
+    val integratedLufs: Float? = null,
+    val bpm: Float? = null,
+    val loudnessRange: Float? = null,
+    val bassRatio: Float? = null,
+    val midRatio: Float? = null,
+    val highRatio: Float? = null,
+    val crestDb: Float? = null
 )
 
 data class TrackTimestamp(
@@ -199,6 +205,35 @@ data class AutoEqCacheEntity(
     val cachedAt: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "radio_track_history")
+data class RadioHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val artist: String = "",
+    val title: String = "",
+    val stationName: String = "",
+    val streamUrl: String = "",
+    val heardAt: Long = System.currentTimeMillis(),
+    val isSaved: Boolean = false
+)
+
+@Entity(
+    tableName = "monthly_listening_stats",
+    primaryKeys = ["yearMonth", "trackPath"]
+)
+data class MonthlyListeningStatEntity(
+    val yearMonth: Int,
+    val trackPath: String,
+    val trackTitle: String = "",
+    val artist: String = "",
+    val genre: String = "",
+    val coverPath: String? = null,
+    val playCount: Int = 0,
+    val completedCount: Int = 0,
+    val skipCount: Int = 0,
+    val listenedMs: Long = 0L,
+    val lastPlayedAt: Long = 0L
+)
+
 @Entity(
     tableName = "playlist_tracks",
     primaryKeys = ["playlistId", "trackPath"],
@@ -269,13 +304,26 @@ interface AudioMetadataDao {
     @Query("SELECT path, lastModified FROM audio_metadata")
     suspend fun getAllPathAndLastModified(): List<TrackTimestamp>
 
-    @Query("SELECT path FROM audio_metadata WHERE replayGainDb IS NULL")
+    @Query("SELECT path FROM audio_metadata WHERE replayGainDb IS NULL OR bpm IS NULL")
     suspend fun getPathsMissingReplayGain(): List<String>
 
     @Query(
-        "UPDATE audio_metadata SET replayGainDb = :gainDb, replayGainPeak = :peak, integratedLufs = :lufs WHERE path = :path"
+        "UPDATE audio_metadata SET replayGainDb = :gainDb, replayGainPeak = :peak, integratedLufs = :lufs, " +
+            "bpm = :bpm, loudnessRange = :lra, bassRatio = :bass, midRatio = :mid, highRatio = :high, crestDb = :crest " +
+            "WHERE path = :path"
     )
-    suspend fun updateReplayGain(path: String, gainDb: Float, peak: Float, lufs: Float)
+    suspend fun updateReplayGain(
+        path: String,
+        gainDb: Float,
+        peak: Float,
+        lufs: Float,
+        bpm: Float? = null,
+        lra: Float? = null,
+        bass: Float? = null,
+        mid: Float? = null,
+        high: Float? = null,
+        crest: Float? = null
+    )
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: AudioMetadataEntity)
@@ -626,6 +674,108 @@ interface StreamSourceDao {
 }
 
 @Dao
+interface RadioHistoryDao {
+    @Query("SELECT * FROM radio_track_history ORDER BY heardAt DESC")
+    suspend fun getAll(): List<RadioHistoryEntity>
+
+    @Query("SELECT * FROM radio_track_history ORDER BY heardAt DESC LIMIT 1")
+    suspend fun getLatest(): RadioHistoryEntity?
+
+    @Query("SELECT * FROM radio_track_history WHERE isSaved = 1 ORDER BY heardAt DESC")
+    suspend fun getSaved(): List<RadioHistoryEntity>
+
+    @Query("SELECT * FROM radio_track_history WHERE LOWER(artist) = LOWER(:artist) AND LOWER(title) = LOWER(:title) LIMIT 1")
+    suspend fun findByArtistAndTitle(artist: String, title: String): RadioHistoryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(entity: RadioHistoryEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entities: List<RadioHistoryEntity>)
+
+    @Query("UPDATE radio_track_history SET isSaved = :saved WHERE id = :id")
+    suspend fun setSaved(id: Long, saved: Boolean)
+
+    @Query("UPDATE radio_track_history SET heardAt = :heardAt, stationName = :stationName, streamUrl = :streamUrl WHERE id = :id")
+    suspend fun touchEntry(id: Long, heardAt: Long, stationName: String, streamUrl: String)
+
+    @Query("DELETE FROM radio_track_history WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM radio_track_history WHERE isSaved = 0")
+    suspend fun clearUnsaved()
+
+    @Query(
+        "DELETE FROM radio_track_history WHERE isSaved = 0 AND id NOT IN " +
+            "(SELECT id FROM radio_track_history WHERE isSaved = 0 ORDER BY heardAt DESC LIMIT :keepLimit)"
+    )
+    suspend fun trimUnsaved(keepLimit: Int)
+}
+
+@Dao
+interface MonthlyListeningStatDao {
+    @Query("SELECT * FROM monthly_listening_stats WHERE yearMonth BETWEEN :fromYm AND :toYm ORDER BY yearMonth ASC, playCount DESC, listenedMs DESC")
+    suspend fun getForYearRange(fromYm: Int, toYm: Int): List<MonthlyListeningStatEntity>
+
+    @Query("SELECT * FROM monthly_listening_stats ORDER BY yearMonth ASC, playCount DESC")
+    suspend fun getAll(): List<MonthlyListeningStatEntity>
+
+    @Query("SELECT * FROM monthly_listening_stats WHERE yearMonth = :yearMonth AND trackPath = :trackPath LIMIT 1")
+    suspend fun getRow(yearMonth: Int, trackPath: String): MonthlyListeningStatEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: MonthlyListeningStatEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entities: List<MonthlyListeningStatEntity>)
+
+    @Transaction
+    suspend fun recordPlayDelta(
+        yearMonth: Int,
+        trackPath: String,
+        trackTitle: String,
+        artist: String,
+        genre: String,
+        coverPath: String?,
+        playDelta: Int,
+        completedDelta: Int,
+        skipDelta: Int,
+        listenedDeltaMs: Long,
+        playedAtMs: Long
+    ) {
+        val existing = getRow(yearMonth, trackPath)
+        val merged = if (existing == null) {
+            MonthlyListeningStatEntity(
+                yearMonth = yearMonth,
+                trackPath = trackPath,
+                trackTitle = trackTitle,
+                artist = artist,
+                genre = genre,
+                coverPath = coverPath,
+                playCount = playDelta,
+                completedCount = completedDelta,
+                skipCount = skipDelta,
+                listenedMs = listenedDeltaMs,
+                lastPlayedAt = playedAtMs
+            )
+        } else {
+            existing.copy(
+                trackTitle = trackTitle.ifBlank { existing.trackTitle },
+                artist = artist.ifBlank { existing.artist },
+                genre = genre.ifBlank { existing.genre },
+                coverPath = coverPath?.ifBlank { null } ?: existing.coverPath,
+                playCount = existing.playCount + playDelta,
+                completedCount = existing.completedCount + completedDelta,
+                skipCount = existing.skipCount + skipDelta,
+                listenedMs = existing.listenedMs + listenedDeltaMs,
+                lastPlayedAt = maxOf(existing.lastPlayedAt, playedAtMs)
+            )
+        }
+        upsert(merged)
+    }
+}
+
+@Dao
 interface BackupDao {
     @Query("DELETE FROM playlist_tracks")
     suspend fun clearPlaylistTracks()
@@ -675,6 +825,12 @@ interface BackupDao {
     @Query("DELETE FROM autoeq_cache")
     suspend fun clearAutoEqCache()
 
+    @Query("DELETE FROM monthly_listening_stats")
+    suspend fun clearMonthlyListeningStats()
+
+    @Query("DELETE FROM radio_track_history")
+    suspend fun clearRadioHistory()
+
     @Transaction
     suspend fun clearRestorableTables() {
         clearPlaylistTracks()
@@ -693,6 +849,8 @@ interface BackupDao {
         clearRouteDspChains()
         clearDspChainPresets()
         clearAutoEqCache()
+        clearMonthlyListeningStats()
+        clearRadioHistory()
     }
 }
 
@@ -715,9 +873,11 @@ interface BackupDao {
         AutoEqCacheEntity::class,
         RouteDspChainEntity::class,
         DspChainPresetEntity::class,
-        StreamSourceEntity::class
+        StreamSourceEntity::class,
+        MonthlyListeningStatEntity::class,
+        RadioHistoryEntity::class
     ],
-    version = 18,
+    version = 21,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -737,6 +897,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun autoEqDao(): AutoEqDao
     abstract fun dspChainDao(): DspChainDao
     abstract fun streamSourceDao(): StreamSourceDao
+    abstract fun monthlyListeningStatDao(): MonthlyListeningStatDao
+    abstract fun radioHistoryDao(): RadioHistoryDao
     abstract fun backupDao(): BackupDao
 
     companion object {
@@ -874,6 +1036,58 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `monthly_listening_stats` (
+                        `yearMonth` INTEGER NOT NULL,
+                        `trackPath` TEXT NOT NULL,
+                        `trackTitle` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `genre` TEXT NOT NULL,
+                        `coverPath` TEXT,
+                        `playCount` INTEGER NOT NULL,
+                        `completedCount` INTEGER NOT NULL,
+                        `skipCount` INTEGER NOT NULL,
+                        `listenedMs` INTEGER NOT NULL,
+                        `lastPlayedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`yearMonth`, `trackPath`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `audio_metadata` ADD COLUMN `bpm` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `audio_metadata` ADD COLUMN `loudnessRange` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `audio_metadata` ADD COLUMN `bassRatio` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `audio_metadata` ADD COLUMN `midRatio` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `audio_metadata` ADD COLUMN `highRatio` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `audio_metadata` ADD COLUMN `crestDb` REAL DEFAULT NULL")
+            }
+        }
+
+        val MIGRATION_20_21 = object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `radio_track_history` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `stationName` TEXT NOT NULL,
+                        `streamUrl` TEXT NOT NULL,
+                        `heardAt` INTEGER NOT NULL,
+                        `isSaved` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -881,7 +1095,15 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "alsa_player_db"
                 )
-                    .addMigrations(MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18)
+                    .addMigrations(
+                        MIGRATION_14_15,
+                        MIGRATION_15_16,
+                        MIGRATION_16_17,
+                        MIGRATION_17_18,
+                        MIGRATION_18_19,
+                        MIGRATION_19_20,
+                        MIGRATION_20_21
+                    )
                     .fallbackToDestructiveMigrationOnDowngrade()
                     .build()
                     .also { INSTANCE = it }

@@ -64,6 +64,7 @@ import com.dxrkfuture.usbhuskplayer.Utils.GlobalUtils
 import com.dxrkfuture.usbhuskplayer.Utils.ImageUtils
 import com.dxrkfuture.usbhuskplayer.Utils.LibraryGroupingUtils
 import com.dxrkfuture.usbhuskplayer.Utils.PlayerController
+import com.dxrkfuture.usbhuskplayer.Utils.RecommendationEngine
 import com.dxrkfuture.usbhuskplayer.Utils.RepeatMode
 import com.dxrkfuture.usbhuskplayer.Utils.logError
 import com.dxrkfuture.usbhuskplayer.ui.components.AppBackdropLayer
@@ -635,6 +636,49 @@ fun ExpandedPlayer(
                             },
                             leadingIcon = { Icon(Icons.Default.Tune, null) }
                         )
+                        if (!com.dxrkfuture.usbhuskplayer.Utils.RadioHistoryManager.isLiveRadioTrack(track)) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.rec_play_similar)) },
+                                onClick = {
+                                    showMenu = false
+                                    scope.launch {
+                                        val devId = deviceId.ifBlank { GlobalUtils.getCurrentDeviceId() ?: "" }
+                                        val queue = RecommendationEngine.buildSimilarQueueForTrack(
+                                            context = context,
+                                            seedTrack = track,
+                                            tracks = PlayerController.libraryTracks.value,
+                                            favoritePaths = favPaths
+                                        )
+                                        PlayerController.playFromList(track, queue, devId, context)
+                                        Toast.makeText(
+                                            context,
+                                            AppLanguageManager.getString(
+                                                context,
+                                                R.string.rec_similar_started_toast,
+                                                queue.size
+                                            ),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                },
+                                leadingIcon = { Icon(Icons.Default.AutoAwesome, null) }
+                            )
+                        } else {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.radio_history_copy_action)) },
+                                onClick = {
+                                    showMenu = false
+                                    val artist = track.metadata["artist"].orEmpty()
+                                    val title = track.metadata["title"]?.takeIf { it.isNotBlank() } ?: track.name
+                                    com.dxrkfuture.usbhuskplayer.Utils.RadioHistoryManager.copyTrackToClipboard(
+                                        context,
+                                        artist,
+                                        title
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Default.ContentCopy, null) }
+                            )
+                        }
                         if (!com.dxrkfuture.usbhuskplayer.streaming.isNetworkStreamUrl(track.path)) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.library_add_to_playlist_title)) },
@@ -697,12 +741,16 @@ fun ExpandedPlayer(
                                 .fillMaxHeight(),
                             verticalArrangement = Arrangement.Center
                         ) {
+                            val isLiveRadio = com.dxrkfuture.usbhuskplayer.Utils.RadioHistoryManager.isLiveRadioTrack(track)
                             TitleWithFavoriteBlock(
                                 title = track.name,
                                 artist = displayArtist(track.metadata["artist"]),
                                 isFavorite = isFavorite,
                                 foregroundColor = fgInk,
                                 mutedColor = mutedInk,
+                                isLiveRadio = isLiveRadio,
+                                streamUrl = track.path,
+                                stationName = track.metadata["stationName"].orEmpty(),
                                 onArtistClick = { showArtistSheet = true },
                                 onToggleFavorite = {
                                     scope.launch {
@@ -812,12 +860,16 @@ fun ExpandedPlayer(
                                 .padding(horizontal = 24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
+                            val isLiveRadio = com.dxrkfuture.usbhuskplayer.Utils.RadioHistoryManager.isLiveRadioTrack(track)
                             TitleWithFavoriteBlock(
                                 title = track.name,
                                 artist = displayArtist(track.metadata["artist"]),
                                 isFavorite = isFavorite,
                                 foregroundColor = fgInk,
                                 mutedColor = mutedInk,
+                                isLiveRadio = isLiveRadio,
+                                streamUrl = track.path,
+                                stationName = track.metadata["stationName"].orEmpty(),
                                 onArtistClick = { showArtistSheet = true },
                                 onToggleFavorite = {
                                     scope.launch {
@@ -1059,8 +1111,24 @@ private fun TitleWithFavoriteBlock(
     foregroundColor: Color,
     mutedColor: Color,
     onArtistClick: () -> Unit,
-    onToggleFavorite: () -> Unit
+    onToggleFavorite: () -> Unit,
+    isLiveRadio: Boolean = false,
+    streamUrl: String = "",
+    stationName: String = ""
 ) {
+    val context = LocalContext.current
+    val radioHistory by com.dxrkfuture.usbhuskplayer.Utils.RadioHistoryManager.history.collectAsState()
+    val isRadioSaved = remember(isLiveRadio, radioHistory, stationName, artist, title) {
+        if (!isLiveRadio) false
+        else com.dxrkfuture.usbhuskplayer.Utils.RadioHistoryManager.isTrackSaved(
+            historyList = radioHistory,
+            stationName = stationName,
+            artist = artist,
+            title = title,
+            fallbackRadioLabel = context.getString(R.string.streaming_internet_radio)
+        )
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -1079,7 +1147,7 @@ private fun TitleWithFavoriteBlock(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
-                    .clickable(onClick = onArtistClick)
+                    .clickable(enabled = !isLiveRadio, onClick = onArtistClick)
                     .padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1091,28 +1159,85 @@ private fun TitleWithFavoriteBlock(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
-                Spacer(Modifier.width(4.dp))
-                Icon(
-                    imageVector = Icons.Default.ChevronRight,
-                    contentDescription = stringResource(R.string.player_open_artist),
-                    tint = mutedColor.copy(alpha = 0.78f),
-                    modifier = Modifier.size(16.dp)
-                )
+                if (!isLiveRadio) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = stringResource(R.string.player_open_artist),
+                        tint = mutedColor.copy(alpha = 0.78f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
         Spacer(Modifier.width(12.dp))
-        PressableIconButton(
-            onClick = onToggleFavorite,
-            modifier = Modifier.size(42.dp),
-            pressedScale = 0.90f,
-            containerColor = foregroundColor.copy(alpha = if (isFavorite) 0.12f else 0.07f)
-        ) {
-            Icon(
-                imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                contentDescription = stringResource(R.string.player_favorite),
-                tint = if (isFavorite) Color(0xFFE06C75) else foregroundColor.copy(alpha = 0.82f),
-                modifier = Modifier.size(21.dp)
-            )
+        if (isLiveRadio) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                PressableIconButton(
+                    onClick = {
+                        com.dxrkfuture.usbhuskplayer.Utils.RadioHistoryManager.copyTrackToClipboard(
+                            context = context,
+                            artist = artist,
+                            title = title
+                        )
+                    },
+                    modifier = Modifier.size(40.dp),
+                    pressedScale = 0.90f,
+                    containerColor = foregroundColor.copy(alpha = 0.07f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ContentCopy,
+                        contentDescription = stringResource(R.string.radio_history_copy_action),
+                        tint = foregroundColor.copy(alpha = 0.82f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                PressableIconButton(
+                    onClick = {
+                        com.dxrkfuture.usbhuskplayer.Utils.RadioHistoryManager.toggleSavedForLiveTrack(
+                            context = context,
+                            streamUrl = streamUrl,
+                            stationName = stationName,
+                            artist = artist,
+                            title = title
+                        ) { saved ->
+                            Toast.makeText(
+                                context,
+                                AppLanguageManager.getString(
+                                    context,
+                                    if (saved) R.string.radio_history_saved_toast
+                                    else R.string.radio_history_unsaved_toast
+                                ),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    modifier = Modifier.size(42.dp),
+                    pressedScale = 0.90f,
+                    containerColor = foregroundColor.copy(alpha = if (isRadioSaved) 0.12f else 0.07f)
+                ) {
+                    Icon(
+                        imageVector = if (isRadioSaved) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        contentDescription = stringResource(R.string.player_favorite),
+                        tint = if (isRadioSaved) Color(0xFFE06C75) else foregroundColor.copy(alpha = 0.82f),
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+            }
+        } else {
+            PressableIconButton(
+                onClick = onToggleFavorite,
+                modifier = Modifier.size(42.dp),
+                pressedScale = 0.90f,
+                containerColor = foregroundColor.copy(alpha = if (isFavorite) 0.12f else 0.07f)
+            ) {
+                Icon(
+                    imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    contentDescription = stringResource(R.string.player_favorite),
+                    tint = if (isFavorite) Color(0xFFE06C75) else foregroundColor.copy(alpha = 0.82f),
+                    modifier = Modifier.size(21.dp)
+                )
+            }
         }
     }
 }
@@ -1295,6 +1420,7 @@ private fun QueueBottomSheet(
     val scope = rememberCoroutineScope()
     val queue by PlayerController.trackList.collectAsState()
     val currentIdx by PlayerController.currentIndex.collectAsState()
+    val autoPlaySimilar by PlayerController.isAutoPlaySimilar.collectAsState()
     val activeAccent = LocalDynamicAccent.current
 
     ModalBottomSheet(
@@ -1311,7 +1437,7 @@ private fun QueueBottomSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 12.dp),
+                    .padding(bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
@@ -1331,6 +1457,35 @@ private fun QueueBottomSheet(
                     "${queue.size}",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { PlayerController.setAutoPlaySimilar(context, !autoPlaySimilar) }
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.AutoAwesome,
+                    contentDescription = null,
+                    tint = if (autoPlaySimilar) activeAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = stringResource(R.string.auto_queue_similar_label),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Switch(
+                    checked = autoPlaySimilar,
+                    onCheckedChange = { PlayerController.setAutoPlaySimilar(context, it) }
                 )
             }
 

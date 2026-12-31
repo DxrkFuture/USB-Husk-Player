@@ -150,7 +150,7 @@ void stream_jni_init(JavaVM* vm, JNIEnv* env) {
 
     g_openStream  = env->GetStaticMethodID(g_bridgeClass, "openStream", "(Ljava/lang/String;)J");
     g_isSeekable  = env->GetStaticMethodID(g_bridgeClass, "isStreamSeekable", "(J)Z");
-    g_readStream  = env->GetStaticMethodID(g_bridgeClass, "readStream", "(J[BI)I");
+    g_readStream  = env->GetStaticMethodID(g_bridgeClass, "readStream", "(JLjava/nio/ByteBuffer;I)I");
     g_seekStream  = env->GetStaticMethodID(g_bridgeClass, "seekStream", "(JJI)J");
     g_abortStream = env->GetStaticMethodID(g_bridgeClass, "abortStream", "(J)V");
     g_closeStream = env->GetStaticMethodID(g_bridgeClass, "closeStream", "(J)V");
@@ -208,32 +208,22 @@ int stream_read(int64_t handle, uint8_t* dst, int size) {
     JNIEnv* env = scope.get();
     if (!env || !g_bridgeClass || !g_readStream) return -1;
 
-    jbyteArray jBuf = env->NewByteArray(static_cast<jsize>(size));
+    jobject jBuf = env->NewDirectByteBuffer(dst, static_cast<jlong>(size));
     if (!jBuf) {
         if (env->ExceptionCheck()) env->ExceptionClear();
         return -1;
     }
 
     jint n = env->CallStaticIntMethod(g_bridgeClass, g_readStream, static_cast<jlong>(handle), jBuf, static_cast<jint>(size));
+    env->DeleteLocalRef(jBuf);
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
-        env->DeleteLocalRef(jBuf);
         return -1;
     }
 
     if (n > 0) {
-        jsize toCopy = std::min<jsize>(n, static_cast<jsize>(size));
-        env->GetByteArrayRegion(jBuf, 0, toCopy, reinterpret_cast<jbyte*>(dst));
-        if (env->ExceptionCheck()) {
-            env->ExceptionClear();
-            env->DeleteLocalRef(jBuf);
-            return -1;
-        }
-        env->DeleteLocalRef(jBuf);
-        return static_cast<int>(toCopy);
+        return static_cast<int>(std::min<jint>(n, static_cast<jint>(size)));
     }
-
-    env->DeleteLocalRef(jBuf);
     return static_cast<int>(n);
 }
 

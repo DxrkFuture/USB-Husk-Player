@@ -113,21 +113,7 @@ class MediaScannerService : Service() {
                     return@launch
                 }
 
-                // Если totalFiles не передан, подсчитываем файлы
-                if (totalFiles <= 0) {
-                    totalFiles = countTotalFiles(folders)
-                }
-
-                updateNotification(
-                    AppLanguageManager.getString(
-                        this@MediaScannerService,
-                        R.string.service_scanner_starting
-                    ),
-                    0,
-                    totalFiles
-                )
-
-                // Сканируем папки, обновляем БД/плеер и считаем ReplayGain (libebur128) без изменения файлов
+                // Сканируем папки (scanMusicLibraries сам сообщает точное число файлов), обновляем БД и считаем ReplayGain
                 GlobalUtils.syncMusicFoldersWithReplayGain(
                     context = applicationContext,
                     musicFolders = folders,
@@ -218,48 +204,6 @@ class MediaScannerService : Service() {
         }.also { it.start() }
 
         return START_NOT_STICKY
-    }
-
-    private suspend fun countTotalFiles(folders: List<String>): Int = withContext(Dispatchers.IO) {
-        var count = 0
-        val supportedExtensions = setOf("mp3", "wav", "dsf", "flac", "ogg", "m4a", "aac")
-
-        try {
-            folders.forEach { folderPath ->
-                val folder = File(folderPath)
-                if (folder.exists() && folder.isDirectory) {
-                    count += countFilesInDirectory(folder, supportedExtensions)
-                }
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-
-        return@withContext count
-    }
-
-    private fun countFilesInDirectory(
-        directory: File,
-        supportedExtensions: Set<String>
-    ): Int {
-        var count = 0
-        try {
-            val files = directory.listFiles() ?: return 0
-
-            for (file in files) {
-                if (file.isDirectory) {
-                    count += countFilesInDirectory(file, supportedExtensions)
-                } else {
-                    val extension = file.extension.lowercase()
-                    if (extension in supportedExtensions) {
-                        count++
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-        return count
     }
 
     private fun createNotificationChannel() {

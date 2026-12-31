@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.widget.Toast
 import androidx.annotation.StringRes
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,15 +16,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Radio
@@ -45,6 +51,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.dxrkfuture.usbhuskplayer.LocalBottomContentPadding
 import com.dxrkfuture.usbhuskplayer.R
@@ -52,6 +59,8 @@ import com.dxrkfuture.usbhuskplayer.Utils.AppLanguageManager
 import com.dxrkfuture.usbhuskplayer.Utils.AudioFile
 import com.dxrkfuture.usbhuskplayer.Utils.ImageUtils
 import com.dxrkfuture.usbhuskplayer.Utils.PlayerController
+import com.dxrkfuture.usbhuskplayer.Utils.RadioHistoryEntity
+import com.dxrkfuture.usbhuskplayer.Utils.RadioHistoryManager
 import com.dxrkfuture.usbhuskplayer.Utils.StreamSourceEntity
 import com.dxrkfuture.usbhuskplayer.ui.components.HairlineDivider
 import com.dxrkfuture.usbhuskplayer.ui.theme.LocalDynamicAccent
@@ -64,6 +73,7 @@ import java.io.IOException
 private sealed class StreamingSubRoute {
     data object Root : StreamingSubRoute()
     data object RadioCatalog : StreamingSubRoute()
+    data object RadioHistory : StreamingSubRoute()
     data class RemoteBrowser(val source: StreamSourceEntity) : StreamingSubRoute()
 }
 
@@ -146,7 +156,16 @@ fun StreamingTabContent(
             )
         }
 
+        is StreamingSubRoute.RadioHistory -> {
+            RadioHistorySubScreen(
+                bottomPadding = bottomPadding,
+                onBack = { subRoute = StreamingSubRoute.Root }
+            )
+        }
+
         is StreamingSubRoute.Root -> {
+            val radioHistory by RadioHistoryManager.history.collectAsState()
+            val savedRadioCount = remember(radioHistory) { radioHistory.count { it.isSaved } }
             LazyColumn(
                 contentPadding = PaddingValues(top = 4.dp, bottom = bottomPadding),
                 modifier = Modifier.fillMaxSize()
@@ -178,6 +197,57 @@ fun StreamingTabContent(
                             stringResource(R.string.streaming_add_source),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { subRoute = StreamingSubRoute.RadioHistory }
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.History,
+                                null,
+                                tint = LocalDynamicAccent.current,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                stringResource(R.string.radio_history_title),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                stringResource(
+                                    R.string.radio_history_subtitle,
+                                    radioHistory.size,
+                                    savedRadioCount
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            Icons.Default.ChevronRight,
+                            null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -291,12 +361,24 @@ fun StreamingTabContent(
                 editingFormType = null
                 editingEntity = null
                 scope.launch {
-                    StreamRepository.addOrUpdate(context, entity)
-                    Toast.makeText(
-                        context,
-                        AppLanguageManager.getString(context, R.string.streaming_source_saved_toast),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    try {
+                        StreamRepository.addOrUpdate(context, entity)
+                        Toast.makeText(
+                            context,
+                            AppLanguageManager.getString(context, R.string.streaming_source_saved_toast),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(
+                            context,
+                            AppLanguageManager.getString(
+                                context,
+                                R.string.common_error_with_reason,
+                                e.message.orEmpty()
+                            ),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             }
         )
@@ -828,4 +910,219 @@ private suspend fun testSourceConnection(
     StreamSourceType.OPENSUBSONIC -> OpenSubsonicClient.ping(context, entity)
     StreamSourceType.WEBDAV -> WebDavClient.testConnection(context, entity)
     StreamSourceType.FTP -> FtpClientManager.testConnection(context, entity)
+}
+
+@Composable
+private fun RadioHistorySubScreen(
+    bottomPadding: Dp,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val activeAccent = LocalDynamicAccent.current
+    val history by RadioHistoryManager.history.collectAsState()
+    var showSavedOnly by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        RadioHistoryManager.refresh(context)
+    }
+    BackHandler { onBack() }
+
+    val filtered = remember(history, showSavedOnly) {
+        if (showSavedOnly) history.filter { it.isSaved } else history
+    }
+    val hasUnsaved = remember(history) { history.any { !it.isSaved } }
+    val locale = remember(context) { AppLanguageManager.effectiveLocale(context) }
+    val timeFormatter = remember(locale) {
+        java.text.SimpleDateFormat("dd MMM, HH:mm", locale)
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
+            }
+            Text(
+                text = stringResource(R.string.radio_history_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = {
+                    RadioHistoryManager.clearUnsaved(context)
+                    Toast.makeText(
+                        context,
+                        AppLanguageManager.getString(context, R.string.radio_history_cleared_toast),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                enabled = hasUnsaved
+            ) {
+                Text(stringResource(R.string.radio_history_clear_unsaved))
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(22.dp)
+        ) {
+            RadioHistoryFilterTab(
+                label = stringResource(R.string.radio_history_tab_all),
+                selected = !showSavedOnly,
+                accent = activeAccent,
+                onClick = { showSavedOnly = false }
+            )
+            RadioHistoryFilterTab(
+                label = stringResource(R.string.radio_history_tab_saved),
+                selected = showSavedOnly,
+                accent = activeAccent,
+                onClick = { showSavedOnly = true }
+            )
+        }
+
+        HairlineDivider()
+
+        if (filtered.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = bottomPadding, start = 32.dp, end = 32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        Icons.Default.Radio,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f),
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = stringResource(
+                            if (showSavedOnly) R.string.radio_history_empty_saved
+                            else R.string.radio_history_empty_all
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(top = 4.dp, bottom = bottomPadding),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                itemsIndexed(filtered, key = { _, item -> item.id }) { idx, entry ->
+                    val displayLine = RadioHistoryManager.formatRadioCopyText(entry.artist, entry.title)
+                    val metaText = buildList {
+                        if (entry.stationName.isNotBlank()) add(entry.stationName)
+                        add(timeFormatter.format(java.util.Date(entry.heardAt)))
+                    }.joinToString(" • ")
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                RadioHistoryManager.copyTrackToClipboard(context, entry.artist, entry.title)
+                            }
+                            .padding(start = 20.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = displayLine,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = metaText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                RadioHistoryManager.copyTrackToClipboard(context, entry.artist, entry.title)
+                            }
+                        ) {
+                            Icon(
+                                Icons.Default.ContentCopy,
+                                contentDescription = stringResource(R.string.radio_history_copy_action),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val becomingSaved = !entry.isSaved
+                                RadioHistoryManager.toggleSaved(context, entry)
+                                Toast.makeText(
+                                    context,
+                                    AppLanguageManager.getString(
+                                        context,
+                                        if (becomingSaved) R.string.radio_history_saved_toast
+                                        else R.string.radio_history_unsaved_toast
+                                    ),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        ) {
+                            Icon(
+                                if (entry.isSaved) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = null,
+                                tint = if (entry.isSaved) Color(0xFFE06C75)
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
+                    if (idx < filtered.lastIndex) {
+                        HairlineDivider(Modifier.padding(start = 20.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RadioHistoryFilterTab(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) MaterialTheme.colorScheme.onSurface
+            else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(4.dp))
+        Box(
+            modifier = Modifier
+                .width(if (selected) 20.dp else 0.dp)
+                .height(2.dp)
+                .clip(RoundedCornerShape(1.dp))
+                .background(if (selected) accent else Color.Transparent)
+        )
+    }
 }

@@ -28,8 +28,8 @@ object StreamRepository {
         val raw = dao.getAll()
         raw.forEach { entity ->
             if (entity.password.isNotEmpty() && !StreamCredentialCipher.isEncrypted(entity.password)) {
-                val encrypted = encryptEntity(entity)
-                if (StreamCredentialCipher.isEncrypted(encrypted.password)) {
+                val encrypted = runCatching { encryptEntity(entity) }.getOrNull()
+                if (encrypted != null && StreamCredentialCipher.isEncrypted(encrypted.password)) {
                     dao.update(encrypted)
                 }
             }

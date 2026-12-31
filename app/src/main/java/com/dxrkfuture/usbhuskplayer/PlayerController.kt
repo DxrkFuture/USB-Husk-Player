@@ -65,11 +65,31 @@ object PlayerController {
     private var hasRestoredFromDb = false
 
     private val mutex = Mutex()
+    private val queueLock = Any()
 
     init {
         com.dxrkfuture.usbhuskplayer.streaming.StreamPlaybackRegistry.onLiveMetadata = { url, title, artist ->
             updateLiveStreamMetadata(url, title, artist)
         }
+    }
+
+    private const val PREF_PLAYBACK_NAME = "husk_playback_prefs"
+    private const val KEY_AUTO_PLAY_SIMILAR = "auto_play_similar"
+    private val _isAutoPlaySimilar = MutableStateFlow(false)
+    val isAutoPlaySimilar: StateFlow<Boolean> = _isAutoPlaySimilar.asStateFlow()
+
+    fun initAutoPlayPref(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREF_PLAYBACK_NAME, Context.MODE_PRIVATE)
+        _isAutoPlaySimilar.value = prefs.getBoolean(KEY_AUTO_PLAY_SIMILAR, false)
+    }
+
+    fun setAutoPlaySimilar(context: Context, enabled: Boolean) {
+        _isAutoPlaySimilar.value = enabled
+        context.applicationContext
+            .getSharedPreferences(PREF_PLAYBACK_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_AUTO_PLAY_SIMILAR, enabled)
+            .apply()
     }
 
     fun updateLiveStreamMetadata(streamUrl: String?, title: String, artist: String) {
@@ -95,10 +115,21 @@ object PlayerController {
         }
         val updated = cur.copy(name = resolvedTitle, metadata = updatedMeta)
         _currentTrack.value = updated
-        val idx = _currentIndex.value
-        val list = _trackList.value
-        if (idx in list.indices && list[idx].path == cur.path) {
-            _trackList.value = list.toMutableList().apply { set(idx, updated) }
+        synchronized(queueLock) {
+            val idx = _currentIndex.value
+            val list = _trackList.value
+            if (idx in list.indices && list[idx].path == cur.path) {
+                _trackList.value = list.toMutableList().apply { set(idx, updated) }
+            }
+        }
+        if (com.dxrkfuture.usbhuskplayer.Utils.RadioHistoryManager.isLiveRadioTrack(updated)) {
+            com.dxrkfuture.usbhuskplayer.Utils.RadioHistoryManager.recordLiveTrack(
+                context = GlobalUtils.getAppContextOrNull(),
+                streamUrl = cur.path,
+                stationName = stationName,
+                artist = resolvedArtist,
+                title = resolvedTitle
+            )
         }
     }
 
@@ -129,15 +160,17 @@ object PlayerController {
     }
 
     fun setTrackList(tracks: List<AudioFile>) {
-        originalQueueOrder = tracks
-        _trackList.value = if (_isShuffleEnabled.value) {
-            shuffleKeepingCurrent(tracks, _currentTrack.value)
-        } else {
-            tracks
-        }
-        val current = _currentTrack.value
-        if (current != null) {
-            _currentIndex.value = _trackList.value.indexOfFirst { it.path == current.path }
+        synchronized(queueLock) {
+            originalQueueOrder = tracks
+            _trackList.value = if (_isShuffleEnabled.value) {
+                shuffleKeepingCurrent(tracks, _currentTrack.value)
+            } else {
+                tracks
+            }
+            val current = _currentTrack.value
+            if (current != null) {
+                _currentIndex.value = _trackList.value.indexOfFirst { it.path == current.path }
+            }
         }
     }
 
@@ -149,19 +182,21 @@ object PlayerController {
     }
 
     fun toggleShuffle() {
-        val nextShuffle = !_isShuffleEnabled.value
-        _isShuffleEnabled.value = nextShuffle
-        val current = _currentTrack.value
-        if (nextShuffle) {
-            if (originalQueueOrder.isEmpty()) originalQueueOrder = _trackList.value
-            _trackList.value = shuffleKeepingCurrent(originalQueueOrder, current)
-        } else {
-            if (originalQueueOrder.isNotEmpty()) {
-                _trackList.value = originalQueueOrder
+        synchronized(queueLock) {
+            val nextShuffle = !_isShuffleEnabled.value
+            _isShuffleEnabled.value = nextShuffle
+            val current = _currentTrack.value
+            if (nextShuffle) {
+                if (originalQueueOrder.isEmpty()) originalQueueOrder = _trackList.value
+                _trackList.value = shuffleKeepingCurrent(originalQueueOrder, current)
+            } else {
+                if (originalQueueOrder.isNotEmpty()) {
+                    _trackList.value = originalQueueOrder
+                }
             }
-        }
-        if (current != null) {
-            _currentIndex.value = _trackList.value.indexOfFirst { it.path == current.path }
+            if (current != null) {
+                _currentIndex.value = _trackList.value.indexOfFirst { it.path == current.path }
+            }
         }
     }
 
@@ -343,58 +378,97 @@ object PlayerController {
         }
 
     suspend fun handleTrackCompleted(deviceId: String, context: Context) {
-        if (deviceId.isBlank()) return
+        val resolvedDevId = deviceId.ifBlank {
+            GlobalUtils.getCurrentDeviceId() ?: GlobalUtils.SYSTEM_AUDIO_DEVICE_ID
+        }
         when (_repeatMode.value) {
             RepeatMode.ONE -> {
                 val track = _currentTrack.value ?: return
-                play(track, deviceId, context)
+                play(track, resolvedDevId, context)
             }
-            RepeatMode.ALL, RepeatMode.OFF -> {
-                playNext(deviceId, context)
+            RepeatMode.ALL -> {
+                playNext(resolvedDevId, context)
+            }
+            RepeatMode.OFF -> {
+                val (cur, alreadyQueued, atEnd) = synchronized(queueLock) {
+                    val c = _currentTrack.value
+                    val list = _trackList.value
+                    val idx = _currentIndex.value
+                    Triple(c, list.mapTo(HashSet()) { it.path }, list.isEmpty() || idx >= list.lastIndex)
+                }
+                if (atEnd &&
+                    _isAutoPlaySimilar.value &&
+                    cur != null &&
+                    !com.dxrkfuture.usbhuskplayer.Utils.RadioHistoryManager.isLiveRadioTrack(cur)
+                ) {
+                    val nextSimilar = com.dxrkfuture.usbhuskplayer.Utils.RecommendationEngine.pickNextSimilarTrack(
+                        context = context,
+                        seedTrack = cur,
+                        tracks = _libraryTracks.value,
+                        excludePaths = alreadyQueued,
+                        favoritePaths = _favoritePaths.value
+                    )
+                    if (nextSimilar != null) {
+                        synchronized(queueLock) {
+                            val listNow = _trackList.value
+                            val idxNow = _currentIndex.value
+                            if (listNow.isEmpty() || idxNow >= listNow.lastIndex) {
+                                addToQueue(nextSimilar)
+                            }
+                        }
+                    }
+                }
+                playNext(resolvedDevId, context)
             }
         }
     }
 
     fun playNextInQueue(track: AudioFile) {
-        val list = _trackList.value.toMutableList()
-        val cur = _currentTrack.value
-        val existingIdx = list.indexOfFirst { it.path == track.path }
-        if (cur == null) {
-            if (existingIdx == -1) list.add(0, track)
-            _trackList.value = list
-            return
-        }
-        if (existingIdx == _currentIndex.value) return
-        if (existingIdx != -1) list.removeAt(existingIdx)
+        synchronized(queueLock) {
+            val list = _trackList.value.toMutableList()
+            val cur = _currentTrack.value
+            val existingIdx = list.indexOfFirst { it.path == track.path }
+            if (cur == null) {
+                if (existingIdx == -1) list.add(0, track)
+                _trackList.value = list
+                return
+            }
+            if (existingIdx == _currentIndex.value) return
+            if (existingIdx != -1) list.removeAt(existingIdx)
 
-        val curIdx = list.indexOfFirst { it.path == cur.path }.coerceAtLeast(0)
-        val insertIdx = (curIdx + 1).coerceAtMost(list.size)
-        list.add(insertIdx, track)
-        _trackList.value = list
-        _currentIndex.value = curIdx
+            val curIdx = list.indexOfFirst { it.path == cur.path }.coerceAtLeast(0)
+            val insertIdx = (curIdx + 1).coerceAtMost(list.size)
+            list.add(insertIdx, track)
+            _trackList.value = list
+            _currentIndex.value = curIdx
+        }
     }
 
     fun addToQueue(track: AudioFile) {
-        val list = _trackList.value.toMutableList()
-        val existingIdx = list.indexOfFirst { it.path == track.path }
-        if (existingIdx == _currentIndex.value) return
-        if (existingIdx != -1) list.removeAt(existingIdx)
-        list.add(track)
-        _trackList.value = list
-        val cur = _currentTrack.value
-        if (cur != null) {
-            _currentIndex.value = list.indexOfFirst { it.path == cur.path }
+        synchronized(queueLock) {
+            val list = _trackList.value.toMutableList()
+            val existingIdx = list.indexOfFirst { it.path == track.path }
+            if (existingIdx == _currentIndex.value) return
+            if (existingIdx != -1) list.removeAt(existingIdx)
+            list.add(track)
+            _trackList.value = list
+            val cur = _currentTrack.value
+            if (cur != null) {
+                _currentIndex.value = list.indexOfFirst { it.path == cur.path }
+            }
         }
     }
 
     fun removeFromQueue(index: Int) {
-        val list = _trackList.value.toMutableList()
-        if (index !in list.indices || index == _currentIndex.value) return
-        list.removeAt(index)
-        _trackList.value = list
-        val cur = _currentTrack.value
-        if (cur != null) {
-            _currentIndex.value = list.indexOfFirst { it.path == cur.path }
+        synchronized(queueLock) {
+            val list = _trackList.value.toMutableList()
+            if (index !in list.indices || index == _currentIndex.value) return
+            list.removeAt(index)
+            _trackList.value = list
+            val cur = _currentTrack.value
+            if (cur != null) {
+                _currentIndex.value = list.indexOfFirst { it.path == cur.path }
+            }
         }
     }
 
@@ -681,20 +755,45 @@ object PlayerController {
             }
         }
         _libraryTracks.value = allTracks
-        originalQueueOrder = allTracks
-        _trackList.value = if (_isShuffleEnabled.value) {
-            shuffleKeepingCurrent(allTracks, _currentTrack.value)
-        } else {
-            allTracks
-        }
+        val byPath = allTracks.associateBy { it.path }
 
-        val activePath = _currentTrack.value?.path
-            ?: withContext(Dispatchers.IO) { db.playbackStateDao().getState()?.currentFilePath }
-        if (activePath != null) {
-            val track = allTracks.find { it.path == activePath }
-            if (track != null) {
-                _currentTrack.value = track
-                _currentIndex.value = _trackList.value.indexOfFirst { it.path == activePath }
+        val shouldInitQueue = !hasRestoredFromDb ||
+            synchronized(queueLock) { _trackList.value.isEmpty() && _currentTrack.value == null }
+
+        if (shouldInitQueue) {
+            val activePath = _currentTrack.value?.path
+                ?: withContext(Dispatchers.IO) { db.playbackStateDao().getState()?.currentFilePath }
+            synchronized(queueLock) {
+                originalQueueOrder = allTracks
+                _trackList.value = if (_isShuffleEnabled.value) {
+                    shuffleKeepingCurrent(allTracks, _currentTrack.value)
+                } else {
+                    allTracks
+                }
+                if (activePath != null) {
+                    val track = byPath[activePath]
+                    if (track != null) {
+                        _currentTrack.value = track
+                        _currentIndex.value = _trackList.value.indexOfFirst { it.path == activePath }
+                    }
+                }
+            }
+        } else {
+            // Preserve active album / playlist / mix / radio queue across periodic library scans
+            synchronized(queueLock) {
+                fun refreshEntry(entry: AudioFile): AudioFile? {
+                    if (com.dxrkfuture.usbhuskplayer.streaming.isNetworkStreamUrl(entry.path)) return entry
+                    return byPath[entry.path]
+                }
+                originalQueueOrder = originalQueueOrder.mapNotNull(::refreshEntry)
+                val updatedQueue = _trackList.value.mapNotNull(::refreshEntry)
+                _trackList.value = updatedQueue
+                val cur = _currentTrack.value
+                if (cur != null) {
+                    val refreshedCur = refreshEntry(cur) ?: cur
+                    _currentTrack.value = refreshedCur
+                    _currentIndex.value = updatedQueue.indexOfFirst { it.path == refreshedCur.path }
+                }
             }
         }
 

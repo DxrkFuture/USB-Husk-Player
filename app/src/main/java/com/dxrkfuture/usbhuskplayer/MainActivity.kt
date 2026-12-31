@@ -40,10 +40,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Search
@@ -68,7 +70,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -84,6 +88,7 @@ import com.dxrkfuture.usbhuskplayer.Utils.DebugModule
 import com.dxrkfuture.usbhuskplayer.Utils.DspChainManager
 import com.dxrkfuture.usbhuskplayer.Utils.DspManager
 import com.dxrkfuture.usbhuskplayer.Utils.GlobalUtils
+import com.dxrkfuture.usbhuskplayer.Utils.RadioHistoryManager
 import com.dxrkfuture.usbhuskplayer.Utils.PermissionUtils
 import com.dxrkfuture.usbhuskplayer.Utils.PlayerController
 import com.dxrkfuture.usbhuskplayer.Utils.UsbAudioManager
@@ -321,6 +326,8 @@ class MainActivity : AppCompatActivity() {
         DebugModule.getInstance().initialize(applicationContext)
         AppearanceManager.init(applicationContext)
         GlobalUtils.initDatabase(applicationContext)
+        RadioHistoryManager.init(applicationContext)
+        PlayerController.initAutoPlayPref(applicationContext)
         BackupManager.startAutoBackupObserver(applicationContext)
         DspChainManager.initialize(applicationContext)
         lifecycleScope.launch {
@@ -407,6 +414,7 @@ private data class NavItem(
 private val navItems = listOf(
     NavItem(NavTab.LIBRARY, Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic, R.string.nav_library),
     NavItem(NavTab.SEARCH, Icons.Filled.Search, Icons.Outlined.Search, R.string.nav_search),
+    NavItem(NavTab.RECOMMENDATIONS, Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome, R.string.nav_recommendations),
     NavItem(NavTab.PROCESSING, Icons.Filled.GraphicEq, Icons.Outlined.GraphicEq, R.string.nav_processing),
     NavItem(NavTab.SETTINGS, Icons.Filled.Settings, Icons.Outlined.Settings, R.string.nav_settings)
 )
@@ -786,7 +794,18 @@ private fun MainScaffold(
                                         label
                                     )
                                 },
-                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                label = {
+                                    Text(
+                                        label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.sp,
+                                            letterSpacing = 0.sp
+                                        ),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 colors = NavigationRailItemDefaults.colors(
                                     indicatorColor = Color.Transparent,
                                     selectedIconColor = navSelectedColor,
@@ -872,7 +891,13 @@ private fun MainScaffold(
                                 label = {
                                     Text(
                                         label,
-                                        style = MaterialTheme.typography.labelSmall
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.sp,
+                                            letterSpacing = 0.sp
+                                        ),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 },
                                 colors = NavigationBarItemDefaults.colors(

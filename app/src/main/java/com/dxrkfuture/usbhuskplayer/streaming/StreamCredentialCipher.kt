@@ -37,8 +37,8 @@ object StreamCredentialCipher {
             System.arraycopy(ciphertext, 0, combined, iv.size, ciphertext.size)
             PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP)
         } catch (e: Exception) {
-            Log.w(TAG, "Encrypt failed, storing fallback value: ${e.message}")
-            plaintext
+            Log.e(TAG, "Encrypt failed: ${e.message}", e)
+            throw IllegalStateException("Failed to encrypt stream credentials", e)
         }
     }
 

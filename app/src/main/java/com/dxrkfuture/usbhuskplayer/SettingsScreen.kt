@@ -2216,6 +2216,17 @@ fun DebugSettings(onBack: () -> Unit) {
                 )
             }
 
+            HairlineDivider(startIndent = 20.dp, endIndent = 20.dp)
+            SettingsItem(
+                icon = Icons.Default.AutoAwesome,
+                title = stringResource(R.string.debug_year_review_title),
+                subtitle = stringResource(R.string.debug_year_review_subtitle),
+                iconTint = MaterialTheme.colorScheme.primary,
+                onClick = {
+                    context.startActivity(YearReviewActivity.createIntent(context))
+                }
+            )
+
             if (isDebugEnabled) {
                 HairlineDivider(startIndent = 20.dp, endIndent = 20.dp)
                 Spacer(Modifier.height(8.dp))

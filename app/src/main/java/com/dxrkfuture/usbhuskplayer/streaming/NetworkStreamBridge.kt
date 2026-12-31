@@ -11,6 +11,7 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.URI
+import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -33,8 +34,9 @@ object NetworkStreamBridge {
     private sealed class ActiveStream {
         abstract val url: String
         abstract val aborted: AtomicBoolean
+        protected val readScratch = ByteArray(64 * 1024)
         abstract fun isStreamSeekable(): Boolean
-        abstract fun read(buf: ByteArray, len: Int): Int
+        abstract fun read(dst: ByteBuffer, len: Int): Int
         abstract fun seek(offset: Long, whence: Int): Long
         abstract fun abort()
         abstract fun close()
@@ -213,12 +215,15 @@ object NetworkStreamBridge {
             StreamPlaybackRegistry.onLiveMetadata?.invoke(url, title, artist)
         }
 
-        override fun read(buf: ByteArray, len: Int): Int {
+        override fun read(dst: ByteBuffer, len: Int): Int {
             if (aborted.get()) return -1
             val stream = input ?: return -1
+            val maxRead = minOf(len, readScratch.size, dst.remaining())
+            if (maxRead <= 0) return 0
             return try {
-                val n = stream.read(buf, 0, len)
+                val n = stream.read(readScratch, 0, maxRead)
                 if (n > 0) {
+                    dst.put(readScratch, 0, n)
                     position += n
                     n
                 } else {
@@ -325,12 +330,15 @@ object NetworkStreamBridge {
 
         override fun isStreamSeekable(): Boolean = contentLength > 0L
 
-        override fun read(buf: ByteArray, len: Int): Int {
+        override fun read(dst: ByteBuffer, len: Int): Int {
             if (aborted.get()) return -1
             val stream = input ?: return -1
+            val maxRead = minOf(len, readScratch.size, dst.remaining())
+            if (maxRead <= 0) return 0
             return try {
-                val n = stream.read(buf, 0, len)
+                val n = stream.read(readScratch, 0, maxRead)
                 if (n > 0) {
+                    dst.put(readScratch, 0, n)
                     position += n
                     n
                 } else {
@@ -385,7 +393,7 @@ object NetworkStreamBridge {
         }
     }
 
-    private class IcyMetadataInputStream(
+    internal class IcyMetadataInputStream(
         input: InputStream,
         private val metaInt: Int,
         private val onTitle: (String) -> Unit
@@ -474,10 +482,12 @@ object NetworkStreamBridge {
     }
 
     @JvmStatic
-    fun readStream(handle: Long, buffer: ByteArray, size: Int): Int {
+    fun readStream(handle: Long, buffer: ByteBuffer, size: Int): Int {
         val stream = streams[handle] ?: return -1
-        val clamped = size.coerceIn(0, buffer.size)
+        buffer.rewind()
+        val clamped = size.coerceIn(0, buffer.capacity())
         if (clamped == 0) return 0
+        buffer.limit(clamped)
         return stream.read(buffer, clamped)
     }
 

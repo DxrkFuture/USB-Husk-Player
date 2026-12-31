@@ -80,6 +80,8 @@
 -keep class com.dxrkfuture.usbhuskplayer.Utils.HuskBackupPayload { *; }
 -keep class com.dxrkfuture.usbhuskplayer.Utils.BackupSummary { *; }
 -keep class com.dxrkfuture.usbhuskplayer.Utils.StreamSourceEntity { *; }
+-keep class com.dxrkfuture.usbhuskplayer.Utils.MonthlyListeningStatEntity { *; }
+-keep class com.dxrkfuture.usbhuskplayer.Utils.RadioHistoryEntity { *; }
 # Сохраняем DAO интерфейсы (Room нужны их оригинальные имена для генерации кода)
 -keep interface com.dxrkfuture.usbhuskplayer.Utils.*Dao {
     *;

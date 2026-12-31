@@ -49,7 +49,10 @@ data class HuskBackupPayload(
     val dspSettings: DspSettingsEntity? = null,
     val routeDspChains: List<RouteDspChainEntity> = emptyList(),
     val dspChainPresets: List<DspChainPresetEntity> = emptyList(),
-    val autoEqCache: List<AutoEqCacheEntity> = emptyList()
+    val autoEqCache: List<AutoEqCacheEntity> = emptyList(),
+    val monthlyListeningStats: List<MonthlyListeningStatEntity> = emptyList(),
+    val radioHistory: List<RadioHistoryEntity> = emptyList(),
+    val streamSources: List<StreamSourceEntity> = emptyList()
 )
 
 data class BackupSummary(
@@ -235,7 +238,10 @@ object BackupManager {
             dspSettings = db.dspSettingsDao().get(),
             routeDspChains = db.dspChainDao().getAllRouteChains(),
             dspChainPresets = db.dspChainDao().getAllPresets(),
-            autoEqCache = db.autoEqDao().getAllCache()
+            autoEqCache = db.autoEqDao().getAllCache(),
+            monthlyListeningStats = db.monthlyListeningStatDao().getAll(),
+            radioHistory = db.radioHistoryDao().getAll(),
+            streamSources = db.streamSourceDao().getAll().map { it.copy(password = "") }
         )
     }
 
@@ -245,7 +251,9 @@ object BackupManager {
             payload.musicFolders.isNotEmpty() ||
             payload.playlists.isNotEmpty() ||
             payload.favoriteTracks.isNotEmpty() ||
-            payload.eqProfiles.isNotEmpty()
+            payload.eqProfiles.isNotEmpty() ||
+            payload.streamSources.isNotEmpty() ||
+            payload.radioHistory.isNotEmpty()
     }
 
     /**
@@ -609,6 +617,29 @@ object BackupManager {
                         db.autoEqDao().insertCacheAll(chunk)
                     }
                 }
+                if (payload.monthlyListeningStats.isNotEmpty()) {
+                    payload.monthlyListeningStats.chunked(300).forEach { chunk ->
+                        db.monthlyListeningStatDao().insertAll(chunk)
+                    }
+                }
+                if (payload.radioHistory.isNotEmpty()) {
+                    payload.radioHistory.chunked(300).forEach { chunk ->
+                        db.radioHistoryDao().insertAll(chunk)
+                    }
+                }
+                if (payload.streamSources.isNotEmpty()) {
+                    val existing = db.streamSourceDao().getAll()
+                    val existingKeys = existing.mapTo(HashSet()) { src ->
+                        "${src.type}|${src.url}|${src.stationUuid.orEmpty()}"
+                    }
+                    payload.streamSources.forEach { src ->
+                        val key = "${src.type}|${src.url}|${src.stationUuid.orEmpty()}"
+                        if (key !in existingKeys) {
+                            db.streamSourceDao().insert(src.copy(id = 0L, password = ""))
+                            existingKeys.add(key)
+                        }
+                    }
+                }
             }
 
             // 4. Обновляем все in-memory контроллеры и нативный слой
@@ -616,6 +647,7 @@ object BackupManager {
             GlobalUtils.loadSavedSettings()
             DspManager.loadAndApplySavedDsp(appCtx)
             DspChainManager.reloadFromDb(appCtx)
+            com.dxrkfuture.usbhuskplayer.streaming.StreamRepository.refresh(appCtx)
             DebugModule.getInstance().refreshDebugState()
             PlayerController.resetState()
             PlayerController.restoreFromDb(appCtx, forceRefresh = true)

@@ -75,6 +75,9 @@ object GlobalUtils {
     fun getLocalizedString(@StringRes resId: Int): String? =
         if (::appContext.isInitialized) AppLanguageManager.getString(appContext, resId) else null
 
+    fun getAppContextOrNull(): Context? =
+        if (::appContext.isInitialized) appContext else null
+
     @Volatile private var playbackJob: Job? = null
     @Volatile private var currentPlaybackState: PlaybackState? = null
     private val playbackMutex = Mutex()
@@ -274,14 +277,17 @@ object GlobalUtils {
         }
     }
 
+    private val SUPPORTED_LOCAL_AUDIO_EXTENSIONS = setOf(
+        "mp3", "wav", "dsf", "dff", "flac", "ogg", "opus", "m4a", "aac", "alac", "ape", "wv", "aiff", "wma"
+    )
+
     suspend fun getAudioFiles(musicFolder: String): List<AudioFile> = withContext(Dispatchers.IO) {
         val audioFiles = mutableListOf<AudioFile>()
-        val supportedExtensions = setOf("mp3", "wav", "dsf", "flac", "ogg", "m4a", "aac")
         try {
             logDebug("Getting audio files from path: $musicFolder")
             val folder = File(musicFolder)
             if (folder.exists() && folder.isDirectory) {
-                audioFiles.addAll(getAudioFilesFromPath(musicFolder, supportedExtensions))
+                audioFiles.addAll(getAudioFilesFromPath(musicFolder, SUPPORTED_LOCAL_AUDIO_EXTENSIONS))
             } else {
                 logError("Folder does not exist or is not a directory: $musicFolder")
             }
@@ -293,14 +299,18 @@ object GlobalUtils {
 
     /**
      * Удаляет из БД записи, которых больше нет ни в одной из просканированных
-     * папок. Вызывать ОДИН раз после сканирования всех папок — иначе удаление
-     * треков первой папки при сканировании второй уничтожает библиотеку.
+     * папок, сохраняя треки временно недоступных (отмонтированных) папок.
      */
-    suspend fun cleanupOrphanedTracks(validPaths: List<String>) = withContext(Dispatchers.IO) {
-        if (validPaths.isEmpty()) return@withContext
+    suspend fun cleanupOrphanedTracks(
+        validPaths: List<String>,
+        unmountedRoots: List<String> = emptyList()
+    ) = withContext(Dispatchers.IO) {
+        if (validPaths.isEmpty() && unmountedRoots.isNotEmpty()) return@withContext
         val dao = database.audioMetadataDao()
         val validSet = validPaths.toHashSet()
-        val toDelete = dao.getAllPaths().filter { it !in validSet }
+        val toDelete = dao.getAllPaths().filterNot { path ->
+            shouldKeepTrackOnCleanup(path, validSet, unmountedRoots)
+        }
         if (toDelete.isEmpty()) return@withContext
         toDelete.chunked(500).forEach { chunk ->
             dao.deleteByPaths(chunk)
@@ -537,7 +547,13 @@ object GlobalUtils {
                                         path = path,
                                         gainDb = analyzed.gainDb,
                                         peak = analyzed.peak,
-                                        lufs = analyzed.lufs
+                                        lufs = analyzed.lufs,
+                                        bpm = analyzed.bpm,
+                                        lra = analyzed.loudnessRange,
+                                        bass = analyzed.bassRatio,
+                                        mid = analyzed.midRatio,
+                                        high = analyzed.highRatio,
+                                        crest = analyzed.crestDb
                                     )
                                     metadataCache.remove(path)
                                     if (currentPlaybackState?.currentFilePath == path) {
@@ -584,12 +600,20 @@ object GlobalUtils {
         val cleanFolders = musicFolders.filter { it.isNotBlank() }.distinct()
         if (cleanFolders.isEmpty()) return@withLock
 
-        val scannedPaths = scanMusicLibraries(
-            musicFolders = cleanFolders,
-            onProgress = onMetadataProgress,
-            coroutineScope = coroutineScope
-        )
-        cleanupOrphanedTracks(scannedPaths)
+        val (accessibleFolders, unmountedFolders) = cleanFolders.partition { folderPath ->
+            val dir = File(folderPath)
+            dir.exists() && dir.isDirectory && dir.canRead()
+        }
+        val scannedPaths = if (accessibleFolders.isNotEmpty()) {
+            scanMusicLibraries(
+                musicFolders = accessibleFolders,
+                onProgress = onMetadataProgress,
+                coroutineScope = coroutineScope
+            )
+        } else {
+            emptyList()
+        }
+        cleanupOrphanedTracks(scannedPaths, unmountedFolders)
         cleanupOrphanedCovers()
         PlayerController.restoreFromDb(context.applicationContext, forceRefresh = true)
 
@@ -1029,11 +1053,12 @@ object GlobalUtils {
             DspChainManager.syncForCurrentDevice(appContext, targetDeviceId)
 
             playbackJob = playbackScope.launch {
+                val sessionStartElapsed = SystemClock.elapsedRealtime()
                 var completedNaturally = false
                 try {
                     android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
                     playbackStartPositionMs = actualStartPosition
-                    playbackStartElapsedMs = SystemClock.elapsedRealtime()
+                    playbackStartElapsedMs = sessionStartElapsed
                     currentPlaybackState = PlaybackState(audioFile.path, actualStartPosition, true)
                     setPlayingState(true)
 
@@ -1060,6 +1085,19 @@ object GlobalUtils {
                 } catch (e: Exception) {
                     if (e !is CancellationException) logError("Playback error", e)
                 } finally {
+                    val listenedMs = (SystemClock.elapsedRealtime() - sessionStartElapsed).coerceAtLeast(0L)
+                    val trackDurationMs = metadata.duration.takeIf { it > 0L }
+                        ?: audioFile.metadata["duration"]?.toLongOrNull()
+                        ?: 0L
+                    ListeningStatsManager.recordPlaybackSession(
+                        context = appContext,
+                        audioFile = audioFile,
+                        metadata = metadata,
+                        startedAtMs = actualStartPosition,
+                        listenedMs = listenedMs,
+                        completedNaturally = completedNaturally,
+                        durationMs = trackDurationMs
+                    )
                     withContext(NonCancellable) { setPlayingState(false) }
                     if (completedNaturally) {
                         playbackJob = null
@@ -1396,9 +1434,7 @@ object GlobalUtils {
     fun getCurrentDeviceId(): String? {
         if (!activeUsbDeviceId.isNullOrBlank()) return activeUsbDeviceId
         if (_selectedDeviceId.value.isNotBlank()) return _selectedDeviceId.value
-        val usbManager = appContext.getSystemService(Context.USB_SERVICE) as? UsbManager
-        val firstUsb = usbManager?.deviceList?.values?.find { isUsbAudioDevice(it) }
-        return firstUsb?.let { "usb_${it.vendorId.toString(16)}_${it.productId.toString(16)}" }
+        return SYSTEM_AUDIO_DEVICE_ID
     }
 
     fun getCurrentTrackDurationMs(): Long {

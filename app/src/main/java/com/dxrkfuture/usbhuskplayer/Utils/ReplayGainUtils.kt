@@ -5,7 +5,13 @@ import java.util.Locale
 internal data class FallbackReplayGain(
     val gainDb: Float,
     val peak: Float,
-    val lufs: Float
+    val lufs: Float,
+    val bpm: Float? = null,
+    val loudnessRange: Float? = null,
+    val bassRatio: Float? = null,
+    val midRatio: Float? = null,
+    val highRatio: Float? = null,
+    val crestDb: Float? = null
 )
 
 internal object ReplayGainUtils {
@@ -33,10 +39,20 @@ internal object ReplayGainUtils {
         val peak = values[1]
         val lufs = values[2]
         if (!gainDb.isFinite() || !peak.isFinite() || !lufs.isFinite()) return null
+
+        fun finiteOrNull(idx: Int): Float? =
+            if (idx < values.size && values[idx].isFinite()) values[idx] else null
+
         return FallbackReplayGain(
             gainDb = gainDb.coerceIn(MIN_GAIN_DB, MAX_GAIN_DB),
             peak = peak.coerceAtLeast(0f),
-            lufs = lufs
+            lufs = lufs,
+            bpm = finiteOrNull(3)?.takeIf { it > 0f },
+            loudnessRange = finiteOrNull(4)?.coerceIn(0f, 40f),
+            bassRatio = finiteOrNull(5)?.coerceIn(0f, 1f),
+            midRatio = finiteOrNull(6)?.coerceIn(0f, 1f),
+            highRatio = finiteOrNull(7)?.coerceIn(0f, 1f),
+            crestDb = finiteOrNull(8)?.coerceIn(0f, 40f)
         )
     }
 

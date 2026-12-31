@@ -424,14 +424,20 @@ Java_com_dxrkfuture_usbhuskplayer_Utils_NativeAudioPlayer_nativeAnalyzeReplayGai
         return nullptr;
     }
 
-    jfloatArray arr = env->NewFloatArray(3);
+    jfloatArray arr = env->NewFloatArray(9);
     if (!arr) return nullptr;
-    jfloat values[3] = {
+    jfloat values[9] = {
         analysis.trackGainDb,
         analysis.trackPeak,
-        analysis.integratedLufs
+        analysis.integratedLufs,
+        analysis.bpm,
+        analysis.loudnessRange,
+        analysis.bassRatio,
+        analysis.midRatio,
+        analysis.highRatio,
+        analysis.crestDb
     };
-    env->SetFloatArrayRegion(arr, 0, 3, values);
+    env->SetFloatArrayRegion(arr, 0, 9, values);
     return arr;
 }
 

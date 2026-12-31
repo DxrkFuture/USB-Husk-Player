@@ -236,4 +236,30 @@ class StreamingUtilsTest {
             StreamPlaybackRegistry.getHttpHeaders("https://lru.test/139.flac")
         )
     }
+
+    @Test
+    fun icyMetadataInputStream_stripsMetaBlocksAndEmitsTitles() {
+        val metaText = "StreamTitle='Horus - Ореол';"
+        val metaRaw = metaText.toByteArray(Charsets.UTF_8)
+        val blocksCount = (metaRaw.size + 15) / 16
+        val paddedMeta = metaRaw.copyOf(blocksCount * 16)
+
+        val rawStreamBytes = byteArrayOf(1, 2, 3, 4) +
+            byteArrayOf(blocksCount.toByte()) +
+            paddedMeta +
+            byteArrayOf(5, 6, 7, 8) +
+            byteArrayOf(0) + // empty ICY block
+            byteArrayOf(9, 10)
+
+        val emitted = mutableListOf<String>()
+        val icyStream = NetworkStreamBridge.IcyMetadataInputStream(
+            input = java.io.ByteArrayInputStream(rawStreamBytes),
+            metaInt = 4,
+            onTitle = { emitted.add(it) }
+        )
+
+        val audioOut = icyStream.readBytes()
+        assertEquals(listOf("Horus - Ореол"), emitted)
+        assertEquals(listOf<Byte>(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), audioOut.toList())
+    }
 }

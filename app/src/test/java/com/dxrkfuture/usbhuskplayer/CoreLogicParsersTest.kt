@@ -5,6 +5,7 @@ import com.dxrkfuture.usbhuskplayer.Utils.DspChainManager
 import com.dxrkfuture.usbhuskplayer.Utils.DspNodeDto
 import com.dxrkfuture.usbhuskplayer.Utils.DspNodeTypeId
 import com.dxrkfuture.usbhuskplayer.Utils.BackupManager
+import com.dxrkfuture.usbhuskplayer.Utils.shouldKeepTrackOnCleanup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -103,5 +104,16 @@ class CoreLogicParsersTest {
         } finally {
             tmpFile.delete()
         }
+    }
+
+    @Test
+    fun shouldKeepTrackOnCleanup_preservesUnmountedFoldersAndPrunesDeleted() {
+        val valid = setOf("/storage/emulated/0/Music/keep.flac")
+        val unmounted = listOf("/storage/1234-ABCD/Music")
+
+        assertTrue(shouldKeepTrackOnCleanup("/storage/emulated/0/Music/keep.flac", valid, unmounted))
+        assertFalse(shouldKeepTrackOnCleanup("/storage/emulated/0/Music/deleted.flac", valid, unmounted))
+        assertTrue(shouldKeepTrackOnCleanup("/storage/1234-ABCD/Music/Album/song.flac", valid, unmounted))
+        assertFalse(shouldKeepTrackOnCleanup("/storage/old-removed/song.flac", valid, unmounted))
     }
 }

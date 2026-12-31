@@ -641,8 +641,26 @@ double UsbAudioEnhancedDriver::calc_uframes_per_sec(const UsbAudioFormat& fmt) c
 
 int UsbAudioEnhancedDriver::in_flight_ms() const {
     double ufps = (uframes_per_sec_ > 0.0) ? uframes_per_sec_ : 8000.0;
-    int ms = (int)((NUM_USB_TRANSFERS * ISO_PACKETS_PER_URB * 1000.0) / ufps);
+    int ms = (int)((active_num_transfers_ * active_packets_per_urb_ * 1000.0) / ufps);
     return std::max(4, std::min(250, ms));
+}
+
+static void choose_urb_geometry(double uframes_per_sec, int& out_transfers, int& out_packets) {
+    if (uframes_per_sec >= 4000.0) {
+        // ~4 мс на URB (32 пакета @ 8 kHz uframes), 8 трансферов = 32 мс in-flight
+        out_packets = std::max(16, std::min(32, (int)std::llround(uframes_per_sec * 0.004)));
+        out_transfers = 8;
+    } else if (uframes_per_sec >= 1500.0) {
+        out_packets = 8;
+        out_transfers = 8;
+    } else if (uframes_per_sec >= 800.0) {
+        // Full-Speed (1000/s): 8 пакетов = 8 мс на URB, 6 трансферов = 48 мс in-flight
+        out_packets = 8;
+        out_transfers = 6;
+    } else {
+        out_packets = 4;
+        out_transfers = 6;
+    }
 }
 
 bool UsbAudioEnhancedDriver::open(libusb_context* ctx,
@@ -1190,20 +1208,21 @@ bool UsbAudioEnhancedDriver::setup_transfers() {
                           : MAX_ISO_PACKET_SZ;
 
     uframes_per_sec_ = calc_uframes_per_sec(current_format_);
+    choose_urb_geometry(uframes_per_sec_, active_num_transfers_, active_packets_per_urb_);
     double s_per_u   = (double)sr / uframes_per_sec_;
     actual_samples_per_uframe_.store(s_per_u, std::memory_order_relaxed);
     sample_accumulator_ = 0.0;
 
-    const int total_buf_sz = max_pkt * ISO_PACKETS_PER_URB;
+    const int total_buf_sz = max_pkt * active_packets_per_urb_;
 
-    transfers_.resize(NUM_USB_TRANSFERS, nullptr);
-    buffers_.resize(NUM_USB_TRANSFERS);
-    dma_buffers_.assign(NUM_USB_TRANSFERS, nullptr);
-    dma_buffer_sizes_.assign(NUM_USB_TRANSFERS, (size_t)total_buf_sz);
+    transfers_.resize(active_num_transfers_, nullptr);
+    buffers_.resize(active_num_transfers_);
+    dma_buffers_.assign(active_num_transfers_, nullptr);
+    dma_buffer_sizes_.assign(active_num_transfers_, (size_t)total_buf_sz);
 
     int dma_allocated_count = 0;
 
-    for (int i = 0; i < NUM_USB_TRANSFERS; i++) {
+    for (int i = 0; i < active_num_transfers_; i++) {
         uint8_t* raw_buf = libusb_dev_mem_alloc(handle_, (size_t)total_buf_sz);
         if (raw_buf) {
             dma_buffers_[i] = raw_buf;
@@ -1214,7 +1233,7 @@ bool UsbAudioEnhancedDriver::setup_transfers() {
             raw_buf = buffers_[i].data();
         }
 
-        transfers_[i] = libusb_alloc_transfer(ISO_PACKETS_PER_URB);
+        transfers_[i] = libusb_alloc_transfer(active_packets_per_urb_);
         if (!transfers_[i]) {
             LOGE("libusb_alloc_transfer failed at index %d", i);
             return false;
@@ -1224,12 +1243,12 @@ bool UsbAudioEnhancedDriver::setup_transfers() {
                 transfers_[i], handle_,
                 current_format_.endpoint.address,
                 raw_buf, total_buf_sz,
-                ISO_PACKETS_PER_URB,
+                active_packets_per_urb_,
                 transfer_callback, this,
                 5000);
 
         size_t offset = 0;
-        for (int p = 0; p < ISO_PACKETS_PER_URB; p++) {
+        for (int p = 0; p < active_packets_per_urb_; p++) {
             sample_accumulator_ += s_per_u;
             int num_s = (int)sample_accumulator_;
             sample_accumulator_ -= (double)num_s;
@@ -1246,8 +1265,8 @@ bool UsbAudioEnhancedDriver::setup_transfers() {
         write_silence(raw_buf, offset);
     }
     LOGI("setup_transfers: OK (%d transfers x %d iso packets, in-flight=%d ms, dma_bufs=%d/%d)",
-         NUM_USB_TRANSFERS, ISO_PACKETS_PER_URB, in_flight_ms(),
-         dma_allocated_count, NUM_USB_TRANSFERS);
+         active_num_transfers_, active_packets_per_urb_, in_flight_ms(),
+         dma_allocated_count, active_num_transfers_);
     return true;
 }
 
@@ -1344,7 +1363,7 @@ void UsbAudioEnhancedDriver::start() {
                 LOGW("event_thread: setpriority failed");
         }
 
-        struct timeval tv = {0, 5000};
+        struct timeval tv = {0, 15000};
         while (!stop_requested_.load(std::memory_order_relaxed)) {
             libusb_handle_events_timeout(ctx_local, &tv);
         }
@@ -1429,6 +1448,7 @@ void UsbAudioEnhancedDriver::mute() {
     fade_out_total_.store(fade_samples, std::memory_order_relaxed);
     muted_.store(true, std::memory_order_release);
     seek_interrupt_.store(true, std::memory_order_release);
+    write_cv_.notify_all();
 
     LOGI("mute: fading to silence over %d samples (ring %d ms), ISO pipeline stays alive",
          fade_samples, ring_ms);
@@ -1528,6 +1548,7 @@ void UsbAudioEnhancedDriver::stop() {
 
     running_.store(false, std::memory_order_release);
     seek_interrupt_.store(true, std::memory_order_release);
+    write_cv_.notify_all();
     const bool already_muted = muted_.exchange(true, std::memory_order_acq_rel);
 
     if (!already_muted) {
@@ -1600,6 +1621,7 @@ ssize_t UsbAudioEnhancedDriver::push_audio_blocking(const uint8_t* data, size_t 
     if (!data || size == 0 || !ring_buf_) return 0;
 
     size_t written = 0;
+    const int wait_ms = std::max(4, std::min(12, buffer_ms_ / 16));
 
     while (written < size) {
         if (stop_requested_.load(std::memory_order_relaxed) ||
@@ -1615,8 +1637,12 @@ ssize_t UsbAudioEnhancedDriver::push_audio_blocking(const uint8_t* data, size_t 
         written += pushed;
 
         if (written < size) {
-            struct timespec ts = { 0, 500000L };
-            nanosleep(&ts, nullptr);
+            std::unique_lock<std::mutex> lk(write_mutex_);
+            write_cv_.wait_for(lk, std::chrono::milliseconds(wait_ms), [this]() {
+                return stop_requested_.load(std::memory_order_acquire) ||
+                       !running_.load(std::memory_order_acquire) ||
+                       seek_interrupt_.load(std::memory_order_acquire);
+            });
         }
     }
 

@@ -28,6 +28,7 @@ object Routes {
     const val MAIN = "main"
     const val LIBRARY = "library"
     const val SEARCH = "search"
+    const val RECOMMENDATIONS = "recommendations"
     const val SETTINGS_GRAPH = "settings_graph"
     const val SETTINGS = "settings"
     const val SETTINGS_PLAYER = "settings/player"
@@ -44,6 +45,7 @@ object Routes {
 enum class NavTab(val route: String, val rootRoute: String) {
     LIBRARY(Routes.LIBRARY, Routes.LIBRARY),
     SEARCH(Routes.SEARCH, Routes.SEARCH),
+    RECOMMENDATIONS(Routes.RECOMMENDATIONS, Routes.RECOMMENDATIONS),
     PROCESSING(Routes.PROCESSING_GRAPH, Routes.PROCESSING),
     SETTINGS(Routes.SETTINGS_GRAPH, Routes.SETTINGS);
 
@@ -51,6 +53,7 @@ enum class NavTab(val route: String, val rootRoute: String) {
         fun fromRoute(route: String?): NavTab = when {
             route == null -> LIBRARY
             route == Routes.SEARCH -> SEARCH
+            route == Routes.RECOMMENDATIONS -> RECOMMENDATIONS
             route.startsWith("processing") -> PROCESSING
             route.startsWith(Routes.SETTINGS) -> SETTINGS
             else -> LIBRARY
@@ -92,6 +95,12 @@ fun AppNavHost(
             }
             composable(Routes.SEARCH) {
                 SearchScreen(
+                    deviceId = deviceId,
+                    onPlayFromQueue = onPlayFromQueue
+                )
+            }
+            composable(Routes.RECOMMENDATIONS) {
+                RecommendationsScreen(
                     deviceId = deviceId,
                     onPlayFromQueue = onPlayFromQueue
                 )
